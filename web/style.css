@@ -374,7 +374,7 @@ table.data thead th{position:sticky;top:0;background:var(--paper2);z-index:2}
 }
 
 /* ranked league bars, historical, player load, factors revamp */
-.rank-bars{display:grid;grid-template-columns:1fr 1fr;gap:2px 28px}
+.rank-bars{display:grid;grid-template-columns:1fr;gap:2px}
 .rank-row{display:grid;grid-template-columns:28px 42px 1fr 44px;gap:8px;align-items:center;width:100%;background:none;border:0;border-bottom:1px solid #f0e7d6;padding:5px 6px;cursor:pointer;font:inherit;text-align:left;border-radius:6px}
 .rank-row:hover{background:#fbf7ee}.rank-row.sel{background:#f7e9e2;font-weight:700}
 .rank-n{color:var(--muted);font-size:12px}.rank-tri{font-weight:700}

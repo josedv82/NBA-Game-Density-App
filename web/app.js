@@ -1040,10 +1040,35 @@ function opponentCompare(g){
    row("Injury listings (31d)",'<span id="cmp-inj-home">…</span>','<span id="cmp-inj-opp">…</span>')+
    '</tbody></table></div><p class="muted">Factual schedule and availability context. No win or injury-risk prediction.</p></div>';
 }
+/* API shape: events live per player (data.players[].injuries[]), each with
+   date + description ("Out — Injury/Illness - ... (official NBA injury
+   report; first seen ..., last seen ...)"). data.injuries is metadata only
+   (source/coverage/caveats), it has no events array. */
+function injuryEvents(data){
+  var inj=(data&&data.injuries)||{};
+  if(Array.isArray(inj.events)&&inj.events.length) return inj.events;
+  if(Array.isArray(inj.spells)&&inj.spells.length) return inj.spells;
+  var out=[];
+  ((data&&data.players)||[]).forEach(function(pl){
+    (pl.injuries||[]).forEach(function(e){
+      var desc=String(e.description||"");
+      var m=desc.match(/last seen (\d{4}-\d{2}-\d{2})/);
+      var clean=desc.replace(/\s*\(official NBA injury report;.*\)\s*$/,"");
+      var parts=clean.split(" — ");
+      out.push({player:pl.player, date:e.date, first_seen:e.date,
+        last_seen:m?m[1]:e.date,
+        status:e.status||(parts.length>1?parts[0]:"Listed"),
+        reason:parts.length>1?parts.slice(1).join(" — "):clean,
+        ongoing_at_window_start:!!e.ongoing_at_window_start});
+    });
+  });
+  out.sort(function(a,b){return String(b.date).localeCompare(String(a.date));});
+  return out;
+}
 function injuryCount(tri, date){
   var d0=new Date(date+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
   return fetchJSON(API_BASE+"/v1/teams/"+tri+"/players/road-trip?from="+d0.toISOString().slice(0,10)+"&days=31")
-   .then(function(p){var inj=(p.data||p).injuries||{}; var ev=inj.events||inj.spells||[]; return ev.length;});
+   .then(function(p){return injuryEvents(p.data||p).length;});
 }
 function loadCompareInjuries(g){
   Promise.all([injuryCount(g.team,g.game_date_local),injuryCount(g.opponent,g.game_date_local)])
@@ -1430,7 +1455,7 @@ function renderPlayerLoad() {
     el.appendChild(loadBox);
     (function(){ var from=state.season+"-10-01";
       fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days=240")
-      .then(function(p){ var inj=(p.data||p).injuries||{}; var ev=inj.events||inj.spells||[];
+      .then(function(p){ var ev=injuryEvents(p.data||p);
         var mineEv=ev.filter(function(e){return String(e.player||"").toLowerCase()===String(me.player).toLowerCase();});
         var cell=$("return-ramp"); if(!cell) return;
         if(!mineEv.length){ cell.textContent="No injury listing for this player this season."; return; }
@@ -1769,13 +1794,14 @@ function renderInjuries(holder) {
   var from = state.date || (state.season+"-10-01");
   var d0 = new Date(from+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
   var fromStr = d0.toISOString().slice(0,10);
-  holder.innerHTML = "<h3>Availability — injury listings, last 31 days</h3><p class='muted'>Loading…</p>";
+  var winLabel=fromStr+" to "+from;
+  holder.innerHTML = "<h3>Availability — injury listings, "+winLabel+"</h3><p class='muted'>Loading…</p>";
   fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+fromStr+"&days=31")
-   .then(function(p){ var data=p.data||p; var inj=data.injuries||{};
-     var events=inj.events||inj.spells||[];
-     if(!events.length){ holder.innerHTML="<h3>Availability — injury listings, last 31 days</h3>"+
+   .then(function(p){ var data=p.data||p;
+     var events=injuryEvents(data);
+     if(!events.length){ holder.innerHTML="<h3>Availability — injury listings, "+winLabel+"</h3>"+
        "<p class='muted'>No injury listings reported in this window. That is not a guarantee everyone is healthy.</p>"; return; }
-     holder.innerHTML="<h3>Availability — injury listings, last 31 days</h3>"+
+     holder.innerHTML="<h3>Availability — injury listings, "+winLabel+"</h3>"+
       "<p class='muted'>Listed status and reason from official reports via airball. No injury-risk probability is shown.</p>"+
       "<ul class='injury-list'>"+events.map(function(e){
         return "<li><strong>"+esc(e.player||e.Player||"")+"</strong> · "+esc(e.status||e.Status||"Listed")+

@@ -2217,9 +2217,9 @@ function gameTagHtml(g) {
 }
 
 /* ----- Win chance ----- */
-/* Leave false for release 1. Set true for release 2, once the files at
-   WIN_BASE are live and updating. False hides every trace of it. */
-var WIN_LIVE = false;
+/* True since release 2 (24 Dec 2026): the files at WIN_BASE are live.
+   False hides every trace of win chance. */
+var WIN_LIVE = true;
 /* A static file on this same site, so it never waits for the data
    server and a failure never blocks the schedule. */
 var WIN_BASE = "https://josedv82.github.io/NBA_Schedule_XGBoost_Classifier/app/";

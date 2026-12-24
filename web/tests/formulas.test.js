@@ -173,3 +173,16 @@ test("travelDirection + returnRamp", () => {
   const rr=returnRamp(logs,parseDate("2026-02-01"));
   assert.equal(rr.games14,2); assert.equal(rr.mpg14,15); assert.equal(rr.baselineMpg,30);
 });
+
+const { annotateEloForm } = require("../app.js");
+test("Elo/form prior games only, no leakage", () => {
+  const rows=[
+   {_ms:parseDate("2026-01-01"),game_date_local:"2026-01-01",team:"AAA",opponent:"BBB",is_home:true,score_for:110,score_against:100},
+   {_ms:parseDate("2026-01-01"),game_date_local:"2026-01-01",team:"BBB",opponent:"AAA",is_home:false,score_for:100,score_against:110},
+   {_ms:parseDate("2026-01-03"),game_date_local:"2026-01-03",team:"BBB",opponent:"AAA",is_home:true,score_for:null,score_against:null},
+   {_ms:parseDate("2026-01-03"),game_date_local:"2026-01-03",team:"AAA",opponent:"BBB",is_home:false,score_for:null,score_against:null}];
+  annotateEloForm(rows);
+  assert.equal(rows[0].eloBefore,1500); assert.equal(rows[0].winPctBefore,null);
+  assert.ok(rows[2].eloBefore<1500); assert.ok(rows[3].eloBefore>1500);
+  assert.equal(rows[3].formW,1); assert.equal(rows[3].winPctBefore,1);
+});

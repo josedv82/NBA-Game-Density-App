@@ -335,9 +335,24 @@ function returnRamp(logs, returnMs){
     mpg14:mpg(after), baselineMpg:mpg(before)};
 }
 
+/* Injury listings only exist up to games already played / today. Anchor the
+   31-day window there, never to a future selected game (season-end default
+   showed an empty future window). */
+function injuryWindow(selected, rows, todayStr){
+  var played=(rows||[]).filter(function(r){return r.outcome||r.score_for!=null;})
+    .map(function(r){return r.game_date_local;}).sort();
+  var latestPlayed=played.length?played[played.length-1]:null;
+  var cap=todayStr;
+  if(latestPlayed&&latestPlayed<cap) cap=latestPlayed;
+  var to=(!selected||selected>cap)?cap:selected;
+  var d0=new Date(to+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
+  return {from:d0.toISOString().slice(0,10), to:to,
+          capped:!!(selected&&selected>cap), latestPlayed:latestPlayed};
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty };
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty, injuryWindow };
 }
 
 /* ---------- browser app ---------- */
@@ -1066,8 +1081,8 @@ function injuryEvents(data){
   return out;
 }
 function injuryCount(tri, date){
-  var d0=new Date(date+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
-  return fetchJSON(API_BASE+"/v1/teams/"+tri+"/players/road-trip?from="+d0.toISOString().slice(0,10)+"&days=31")
+  var win=injuryWindow(date, state.computed?teamRows(tri):[], new Date().toISOString().slice(0,10));
+  return fetchJSON(API_BASE+"/v1/teams/"+tri+"/players/road-trip?from="+win.from+"&days=31")
    .then(function(p){return injuryEvents(p.data||p).length;});
 }
 function loadCompareInjuries(g){
@@ -1454,7 +1469,9 @@ function renderPlayerLoad() {
      "</tbody></table></div><p class='muted'>Exposure facts only. No injury-risk probability, no readiness verdict.</p>";
     el.appendChild(loadBox);
     (function(){ var from=state.season+"-10-01";
-      fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days=240")
+      var win=injuryWindow(state.date, teamRows(), new Date().toISOString().slice(0,10));
+      var days=Math.max(1,Math.min(240,Math.round((new Date(win.to)-new Date(from))/86400000)+1));
+      fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days="+days)
       .then(function(p){ var ev=injuryEvents(p.data||p);
         var mineEv=ev.filter(function(e){return String(e.player||"").toLowerCase()===String(me.player).toLowerCase();});
         var cell=$("return-ramp"); if(!cell) return;
@@ -1791,10 +1808,11 @@ function renderVerdict() {
 }
 /* ---------- injuries / availability (factual spells, no risk score) ---------- */
 function renderInjuries(holder) {
-  var from = state.date || (state.season+"-10-01");
-  var d0 = new Date(from+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
-  var fromStr = d0.toISOString().slice(0,10);
-  var winLabel=fromStr+" to "+from;
+  var win = injuryWindow(state.date, state.computed?teamRows():[],
+                         new Date().toISOString().slice(0,10));
+  var fromStr = win.from;
+  var winLabel=fromStr+" to "+win.to+
+    (win.capped?" (latest 31 days available; selected game is in the future)":"");
   holder.innerHTML = "<h3>Availability — injury listings, "+winLabel+"</h3><p class='muted'>Loading…</p>";
   fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+fromStr+"&days=31")
    .then(function(p){ var data=p.data||p;

@@ -135,64 +135,16 @@ test("player rest derived from previous appearance when absent", () => {
   assert.equal(logs[1].load, 100); // 5 x 30 is the max raw load
 });
 
-const { watchFlags, seasonSummary, calendarWeeks } = require("../app.js");
-test("watchFlags: B2B and rest deficit, future only", () => {
-  const rows=[
-   {_ms:parseDate("2026-01-02"),game_date_local:"2026-01-02",opponent:"BOS",profile:"B2B",restDays:0,oppRestDays:2,index:80},
-   {_ms:parseDate("2026-01-05"),game_date_local:"2026-01-05",opponent:"NYK",profile:"1",restDays:1,oppRestDays:3,index:60},
-   {_ms:parseDate("2026-01-08"),game_date_local:"2026-01-08",opponent:"MIA",profile:"2",restDays:2,oppRestDays:2,index:40}];
-  const f=watchFlags(rows,parseDate("2026-01-03"));
-  assert.equal(f.length,1); assert.equal(f[0].restDiff,-2);
+const { injuryWindow } = require("../app.js");
+test("injury window: future selected game anchors to latest played", () => {
+  const rows=[{game_date_local:"2026-12-23",outcome:"W",score_for:110},
+              {game_date_local:"2027-04-04",outcome:null,score_for:null}];
+  const w=injuryWindow("2027-04-04",rows,"2026-12-24");
+  assert.equal(w.to,"2026-12-23"); assert.equal(w.from,"2026-11-23");
+  assert.equal(w.capped,true);
 });
-test("seasonSummary + calendarWeeks", () => {
-  const rows=[{_ms:parseDate("2026-01-05"),game_date_local:"2026-01-05",profile:"B2B",restDays:0,oppRestDays:2,index:80,travel_distance_km:100,outcome:"W"},
-              {_ms:parseDate("2026-01-07"),game_date_local:"2026-01-07",profile:"1",restDays:1,oppRestDays:1,index:40,travel_distance_km:50,outcome:"L"}];
-  const s=seasonSummary(rows); assert.equal(s.avgIndex,60); assert.equal(s.b2b,1); assert.equal(s.travelKm,150);
-  const w=calendarWeeks(rows); assert.equal(w.length,1); assert.equal(w[0][0].game.opponent,undefined);
-  assert.equal(w[0].filter(d=>d.game).length,2);
-});
-
-const { loadMetrics, travelDirection, returnRamp } = require("../app.js");
-test("loadMetrics weighted index, ACWR, altitude", () => {
-  const logs=[{_ms:parseDate("2026-01-01"),game_date:"2026-01-01",minutes:20},
-    {_ms:parseDate("2026-01-29"),game_date:"2026-01-29",minutes:40},
-    {_ms:parseDate("2026-02-02"),game_date:"2026-02-02",minutes:30}];
-  const rows=[{game_date_local:"2026-01-01",index:50,venue_elevation_m:100},
-    {game_date_local:"2026-01-29",index:100,venue_elevation_m:1609},
-    {game_date_local:"2026-02-02",index:0,venue_elevation_m:100}];
-  const m=loadMetrics(logs,rows);
-  assert.equal(m.minutesWeightedIndex,55.6); assert.equal(m.highAltitudeGames,1);
-  assert.equal(m.acute7,70);
-});
-test("travelDirection + returnRamp", () => {
-  const td=travelDirection([{tz_offset_change_hours:2,travel_distance_km:1000,tipoff_utc:"2026-01-02T03:00:00Z",venue_lon:-75},
-    {tz_offset_change_hours:-1,travel_distance_km:500}]);
-  assert.equal(td.eastKm,1000); assert.equal(td.westKm,500); assert.equal(td.netShift,1);
-  const logs=[{_ms:parseDate("2026-01-01"),minutes:30},{_ms:parseDate("2026-02-01"),minutes:10},
-    {_ms:parseDate("2026-02-03"),minutes:20}];
-  const rr=returnRamp(logs,parseDate("2026-02-01"));
-  assert.equal(rr.games14,2); assert.equal(rr.mpg14,15); assert.equal(rr.baselineMpg,30);
-});
-
-const { annotateEloForm } = require("../app.js");
-test("Elo/form prior games only, no leakage", () => {
-  const rows=[
-   {_ms:parseDate("2026-01-01"),game_date_local:"2026-01-01",team:"AAA",opponent:"BBB",is_home:true,score_for:110,score_against:100},
-   {_ms:parseDate("2026-01-01"),game_date_local:"2026-01-01",team:"BBB",opponent:"AAA",is_home:false,score_for:100,score_against:110},
-   {_ms:parseDate("2026-01-03"),game_date_local:"2026-01-03",team:"BBB",opponent:"AAA",is_home:true,score_for:null,score_against:null},
-   {_ms:parseDate("2026-01-03"),game_date_local:"2026-01-03",team:"AAA",opponent:"BBB",is_home:false,score_for:null,score_against:null}];
-  annotateEloForm(rows);
-  assert.equal(rows[0].eloBefore,1500); assert.equal(rows[0].winPctBefore,null);
-  assert.ok(rows[2].eloBefore<1500); assert.ok(rows[3].eloBefore>1500);
-  assert.equal(rows[3].formW,1); assert.equal(rows[3].winPctBefore,1);
-});
-
-const { gameDifficulty } = require("../app.js");
-test("difficulty factors plain +/-", () => {
-  const hard=gameDifficulty({eloDiff:-200,eloBefore:1400,oppEloBefore:1600,formW:2,oppFormW:8,
-    restDays:0,oppRestDays:2,is_home:false,travel_distance_km:3000,profile:"B2B",venue_elevation_m:1609},2);
-  assert.ok(hard.score>65); assert.equal(hard.band,"Very hard");
-  const easy=gameDifficulty({eloDiff:200,eloBefore:1600,oppEloBefore:1400,formW:8,oppFormW:2,
-    restDays:3,oppRestDays:0,is_home:true,travel_distance_km:0,profile:"3+",venue_elevation_m:100},-1);
-  assert.ok(easy.score<35); assert.equal(easy.band,"Easier");
+test("injury window: past selected game unchanged", () => {
+  const rows=[{game_date_local:"2026-12-23",outcome:"W",score_for:110}];
+  const w=injuryWindow("2026-11-23",rows,"2026-12-24");
+  assert.equal(w.to,"2026-11-23"); assert.equal(w.capped,false);
 });

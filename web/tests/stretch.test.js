@@ -105,7 +105,8 @@ test("arrows: highest SHAP first, lowest last, plain values", () => {
   const rows = a.forceRows(P.factors, P.games[0]);
   assert.deepEqual(rows.map(r => r.shap), [0.0683, 0.0254, -0.3233]);
   assert.deepEqual(rows.map(r => r.name + " = " + r.value),
-    ["Home Elo = not listed", "Away 4-in-6 = yes", "Elo difference = -111"]);
+    ["Home Elo (model) = not listed", "Away 4-in-6 = yes", "Elo difference = -111"]);
+  assert.match(rows[0].meaning, /restarts at 1500 every season/);
 });
 test("game list: next, then coming up in order, then played newest first", () => {
   const next = LAL.find(r => r.game_date_local === "2026-12-25");

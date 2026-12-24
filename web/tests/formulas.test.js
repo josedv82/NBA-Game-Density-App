@@ -239,7 +239,8 @@ test("regular season only drops the Cup final for 83-game teams", () => {
 });
 
 const { teamVerdict, gameVerdict, playersVerdict, leagueVerdict, mapOldAddress,
-        presetWeights, applyQuickSliders, exampleScores, weightsSentence,
+        presetWeights, applyQuickSliders, quickGroupForKey, inverseQuickWeight,
+        compareHarder, exampleScores, weightsSentence,
         tileColor, stripColor, ordinal, seasonSummary, travelDirection } = require("../app.js");
 
 test("team verdict: rank bands and rest-typical reason", () => {
@@ -324,9 +325,10 @@ test("density colours blend from pale at 52", () => {
 test("example games match handoff section 13", () => {
   const def = exampleScores(DEFAULT_WEIGHTS, 7, 20.5).map(s => s.score);
   assert.deepEqual(def, [30,44,52,52,67,67,78]);
-  const rest = exampleScores(presetWeights("Rest-heavy"), 7, 20.5).map(s => s.score);
-  assert.equal(rest[0], 30); assert.equal(rest[1], 52);
-  assert.equal(rest[4], 74); assert.equal(rest[6], 78);
+  // Rest-heavy renormalises on its own season range (7 to 21), as the
+  // old app did; the handoff's fixed-scale figures were wrong.
+  const rest = exampleScores(presetWeights("Rest-heavy"), 7, 21).map(s => s.score);
+  assert.deepEqual(rest, [29,50,50,50,71,64,75]);
   assert.match(weightsSentence(exampleScores(DEFAULT_WEIGHTS, 7, 20.5)),
     /home back-to-back scores 44 and a routine road game scores 52\. Rest counts for less/);
 });
@@ -382,6 +384,38 @@ test("Denver at home to Minnesota, 28 Dec (frozen fixture)", () => {
   assert.equal(gameDifficulty(g, 1 - 3).score, 55);
   assert.equal(gameDifficulty(o, 3 - 1).score, 69);
   const rest = computeSeason(regularSeasonOnly(fixtureGames),
-    presetWeights("Rest-heavy"), 7, { mn: 7, mx: 20.5 });
-  assert.equal(seasonSummary(rest.byTeam.DEN).avgIndex, 56.2);
+    presetWeights("Rest-heavy"), 7);
+  assert.equal(seasonSummary(rest.byTeam.DEN).avgIndex, 54.1);
+  const travel = computeSeason(regularSeasonOnly(fixtureGames),
+    presetWeights("Travel-heavy"), 7);
+  assert.equal(seasonSummary(travel.byTeam.DEN).avgIndex, 56.8);
+  const at100 = travel.rows.filter(r => r.index >= 100).length / travel.rows.length;
+  assert.ok(at100 < 0.05, "Travel-heavy games at 100: " + at100);
+});
+
+test("rest days mark the team with less rest", () => {
+  // 19 Dec: Denver 1 rest day, Lakers 0. The Lakers side is harder.
+  assert.equal(compareHarder(1, 0, { lowerBetter: true }), "b");
+  assert.equal(compareHarder(0, 1, { lowerBetter: true }), "a");
+  assert.equal(compareHarder(2, 2, { lowerBetter: true }), null);
+  assert.equal(compareHarder(89, 52), "a");
+  assert.equal(compareHarder(52, 89), "b");
+  assert.equal(compareHarder(55, 54, { level: 2 }), null);
+  assert.equal(compareHarder(null, 1, { lowerBetter: true }), null);
+});
+test("fine-tuning survives a quick slider move", () => {
+  assert.equal(quickGroupForKey("Gb2b"), "rest");
+  assert.equal(quickGroupForKey("home"), "homeAway");
+  assert.equal(quickGroupForKey("nope"), null);
+  // Quick rest at 1.5x, then fine-tune Gb2b (floor 2, default 5) to 8:
+  // the base it folds back to is 2 + (8-2)/1.5 = 6.
+  assert.equal(inverseQuickWeight("Gb2b", 8, 1.5), 6);
+  assert.equal(inverseQuickWeight("1day", 5, 1), 5);
+  assert.equal(inverseQuickWeight("Gb2b", 8, 0), 8);
+  const base = { ...DEFAULT_WEIGHTS };
+  base.Gb2b = inverseQuickWeight("Gb2b", 8, 1.5);
+  const at15 = applyQuickSliders(base, { rest:1.5, travel:1, zones:1, homeAway:1 });
+  assert.equal(at15.Gb2b, 8);
+  const at20 = applyQuickSliders(base, { rest:2, travel:1, zones:1, homeAway:1 });
+  assert.equal(at20.Gb2b, 10); // fine edit scaled, not reset to preset 8
 });

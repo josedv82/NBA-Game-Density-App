@@ -50,9 +50,8 @@ team travelled, time zones crossed, and direction of travel. Each factor
 takes its weight from the Weights panel.
 
 The totals are rescaled from 0 to 100 across all team-games in the season
-under the default weights, and that scale stays fixed when the weights
-change. So a harder set of weights really does move a team's number up,
-instead of the rescaling quietly cancelling it out. The seven-game
+under whichever weights are in force, so changing the weights rescales
+every game and figures are not comparable across settings. The seven-game
 density is a plain rolling average of the last seven games (the length
 can be changed in the Weights panel); before a full window exists there
 is no line, rather than a line at zero.
@@ -66,7 +65,8 @@ separately and do not change the score.
 
 **Player load.** For each player-game, minutes are multiplied by a rest
 factor (5 for no rest days, down to 1 for five or more), then rescaled
-0 to 100 across the set of games the page states. The week against usual
+against a fixed ceiling of 240 weighted minutes, so 100 always means
+48 minutes on no rest. The week against usual
 compares minutes in the last seven days with a usual week. It is
 exposure, not risk.
 

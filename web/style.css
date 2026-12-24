@@ -217,7 +217,8 @@ table.data thead th{position:sticky;top:0;background:var(--card);
 
 /* game */
 .picker-row{display:grid;grid-template-columns:1fr auto 1fr;gap:12px;margin-bottom:18px}
-.picker-btn{gap:.35em} /* flex collapses the space next to the arrow */
+.picker-btn{gap:0} /* arrow spacing only: a flex gap also spaces the colon */
+#game-prev .picker-arrow{margin-right:.35em} #game-next .picker-arrow{margin-left:.35em}
 .picker-row select{min-width:220px}
 #game-prev{justify-self:start} #game-next{justify-self:end}
 .compare-head{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:16px}
@@ -700,7 +701,7 @@ table.data.schedule-table th:nth-child(2){width:118px}
   .stretch-tools input{padding:8px 6px}
   #stretch-trip{order:1;padding:8px 12px;margin-left:auto} .stretch-tools .seg{order:2} .stretch-move{order:3}
   .picker-row{grid-template-columns:44px minmax(0,1fr) 44px;gap:8px}
-  .picker-word{display:none} .picker-row .picker-btn{width:44px;height:44px;padding:0;font-size:20px;line-height:1}
+  .picker-word{display:none} .picker-arrow{margin:0!important} .picker-row .picker-btn{width:44px;height:44px;padding:0;font-size:20px;line-height:1}
   .pick{width:100%;position:static} .picker-row{position:relative}
   .pick-menu{left:0;right:0;width:auto;max-width:none;transform:none}
   .stretch-move{margin-left:0;width:100%}

@@ -1,0 +1,1531 @@
+"use strict";
+/* NBA Schedule Density — static rebuild of the Shiny app (see AUDIT.md).
+   Data: airball_api /v1. No sample data: failures are shown, not hidden. */
+var API_BASE = "https://airball-api.onrender.com";
+
+var TEAMS = [
+  ["ATL","Atlanta Hawks"],["BOS","Boston Celtics"],["BKN","Brooklyn Nets"],
+  ["CHA","Charlotte Hornets"],["CHI","Chicago Bulls"],["CLE","Cleveland Cavaliers"],
+  ["DAL","Dallas Mavericks"],["DEN","Denver Nuggets"],["DET","Detroit Pistons"],
+  ["GSW","Golden State Warriors"],["HOU","Houston Rockets"],["IND","Indiana Pacers"],
+  ["LAC","Los Angeles Clippers"],["LAL","Los Angeles Lakers"],["MEM","Memphis Grizzlies"],
+  ["MIA","Miami Heat"],["MIL","Milwaukee Bucks"],["MIN","Minnesota Timberwolves"],
+  ["NOP","New Orleans Pelicans"],["NYK","New York Knicks"],["OKC","Oklahoma City Thunder"],
+  ["ORL","Orlando Magic"],["PHI","Philadelphia 76ers"],["PHX","Phoenix Suns"],
+  ["POR","Portland Trail Blazers"],["SAC","Sacramento Kings"],["SAS","San Antonio Spurs"],
+  ["TOR","Toronto Raptors"],["UTA","Utah Jazz"],["WAS","Washington Wizards"]
+];
+var TEAM_NAME = {}; TEAMS.forEach(function (t) { TEAM_NAME[t[0]] = t[1]; });
+var ESPN_LOGO = { GSW:"gs", NOP:"no", NYK:"ny", SAS:"sa", UTA:"utah", WAS:"wsh" };
+function logoUrl(tri) {
+  return "https://a.espncdn.com/i/teamlogos/nba/500/" +
+    (ESPN_LOGO[tri] || String(tri).toLowerCase()) + ".png";
+}
+var PROFILES = ["3IN4-B2B","3IN4","B2B","1","2","3+"];
+var PROFILE_LABEL = {"3IN4-B2B":"3IN4-B2B","3IN4":"3IN4","B2B":"B2B",
+  "1":"1 Day Rest","2":"2 Days Rest","3+":"3+ Days Rest"};
+
+/* Right-controlbar weights: defaults exactly as audited (AUDIT §3). */
+var DEFAULT_WEIGHTS = {
+  home:1, away:2.5, travelyes:2.5, travelno:1, east:2, west:3, neutral:1,
+  "0neutral":1, "1east":2, "2east":3, "3east":4, "1west":2.5, "2west":3.5, "3west":4.5,
+  "1day":5, "2day":3.5, "3day":2, "4day":1.5, "5day":1,
+  G3in4b2b:5, G3in4:4.5, Gb2b:4, G1d:3.5, G2d:3, G3d:2
+};
+
+/* ---------- pure formulas (unit-tested in tests/) ---------- */
+function parseDate(s) { // "YYYY-MM-DD" -> UTC ms, or null
+  if (!s) return null;
+  var m = String(s).slice(0,10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return m ? Date.UTC(+m[1], +m[2]-1, +m[3]) : null;
+}
+function dayDiff(a, b) { return Math.round((a - b) / 86400000); }
+
+/* Density profile, derived from the team's own game dates.
+   The original app expected these categories but its loader only ever
+   produced raw rest days, so B2B/3IN4 never matched (AUDIT §1.2). Fix:
+   - rest = calendar days between games minus 1 (played yesterday = 0).
+   - B2B: rest 0 (elapsed 1 day).
+   - 3IN4: this game is the team's 3rd game within a 4-day span, i.e.
+     the game two back was at most 3 days ago (dates d-3..d inclusive).
+   - 3IN4-B2B: both of the above.
+   - otherwise "1" / "2" / "3+" by rest days.
+   - season opener (no previous game): "3+" — long rest by definition;
+     the original produced NA and blanked the whole index (AUDIT §1.3). */
+function deriveProfile(sortedDatesMs, i) {
+  if (i <= 0) return "3+";
+  var elapsed = dayDiff(sortedDatesMs[i], sortedDatesMs[i-1]);
+  var rest = elapsed - 1;
+  var b2b = rest === 0;
+  var threeInFour = i >= 2 && dayDiff(sortedDatesMs[i], sortedDatesMs[i-2]) <= 3;
+  if (threeInFour && b2b) return "3IN4-B2B";
+  if (threeInFour) return "3IN4";
+  if (b2b) return "B2B";
+  if (rest <= 1) return "1";
+  if (rest === 2) return "2";
+  return "3+";
+}
+
+function normCity(c) { // legacy city labels: Knicks/Nets both "New York"
+  if (!c) return "";
+  c = String(c).trim();
+  if (c === "Brooklyn") return "New York";
+  return c;
+}
+
+/* Six additive factors (AUDIT §5.1). Opener: neutral slider values
+   (5+ days, no travel, no zone change) instead of the original NA/1s.
+   Zone shift beyond ±3 (international games) is clamped to ±3 instead
+   of the original sentinel 100. */
+function rawIndex(g, prev, profile, w) {
+  var location = g.is_home ? w.home : w.away;
+  var rest = {"3+":w.G3d,"2":w.G2d,"1":w.G1d,"B2B":w.Gb2b,
+              "3IN4":w.G3in4,"3IN4-B2B":w.G3in4b2b}[profile];
+  var elapsedDays = prev ? dayDiff(g._ms, prev._ms) : null;
+  var elapsed = elapsedDays === null ? w["5day"]
+    : elapsedDays <= 1 ? w["1day"] : elapsedDays === 2 ? w["2day"]
+    : elapsedDays === 3 ? w["3day"] : elapsedDays === 4 ? w["4day"] : w["5day"];
+  var travelled = prev ? normCity(g.venue_city) !== normCity(prev.venue_city) : false;
+  var travel = travelled ? w.travelyes : w.travelno;
+  var shift = 0;
+  if (prev && g.tz_offset_change_hours != null && isFinite(+g.tz_offset_change_hours))
+    shift = Math.max(-3, Math.min(3, Math.round(+g.tz_offset_change_hours)));
+  var shiftW = shift === 0 ? w["0neutral"]
+    : shift > 0 ? w[shift + "east"] : w[(-shift) + "west"];
+  var direction = shift > 0 ? w.east : shift < 0 ? w.west : w.neutral;
+  return { raw: location + rest + elapsed + travel + shiftW + direction,
+           travelled: travelled, shift: shift, elapsedDays: elapsedDays };
+}
+
+/* Right-aligned rolling mean, 0-fill for the first n-1 games (AUDIT §5.2). */
+function movingIndex(values, n) {
+  return values.map(function (_, i) {
+    if (i < n - 1) return 0;
+    var s = 0; for (var j = i - n + 1; j <= i; j++) s += values[j];
+    return Math.round((s / n) * 10) / 10;
+  });
+}
+
+/* Annotate every team-game row of a season: profile, Index (0-100,
+   min-max normalised over all team-games in the season, rounded to
+   2dp then ×100 as audited), MovIndex, and opponent mirrors. */
+function computeSeason(games, weights, rolling) {
+  var rows = games.map(function (g) {
+    var r = Object.assign({}, g);
+    r._ms = parseDate(g.game_date_local);
+    return r;
+  }).filter(function (r) { return r._ms !== null; });
+  var byTeam = {};
+  rows.forEach(function (r) { (byTeam[r.team] = byTeam[r.team] || []).push(r); });
+  Object.keys(byTeam).forEach(function (tri) {
+    var list = byTeam[tri].sort(function (a,b) { return a._ms - b._ms; });
+    var dates = list.map(function (r) { return r._ms; });
+    list.forEach(function (r, i) {
+      r._seq = i + 1;
+      r.profile = deriveProfile(dates, i);
+      r.restDays = i === 0 ? null : dayDiff(r._ms, list[i-1]._ms) - 1;
+      var f = rawIndex(r, i ? list[i-1] : null, r.profile, weights);
+      r.rawIndex = f.raw; r.travelled = f.travelled; r.shift = f.shift;
+      r.prevCity = i ? list[i-1].venue_city : null;
+      r.prevLat = i ? list[i-1].venue_lat : null;
+      r.prevLon = i ? list[i-1].venue_lon : null;
+    });
+  });
+  var raws = rows.map(function (r) { return r.rawIndex; });
+  var mn = Math.min.apply(null, raws), mx = Math.max.apply(null, raws);
+  rows.forEach(function (r) {
+    r.index = mx > mn ? Math.round(((r.rawIndex - mn) / (mx - mn)) * 100) / 100 * 100 : 0;
+    r.index = Math.round(r.index);
+  });
+  Object.keys(byTeam).forEach(function (tri) {
+    var list = byTeam[tri];
+    var mov = movingIndex(list.map(function (r) { return r.index; }), rolling);
+    list.forEach(function (r, i) { r.movIndex = mov[i]; });
+  });
+  var key = {};
+  rows.forEach(function (r) { key[r.game_date_local + "|" + r.team + "|" + r.opponent] = r; });
+  rows.forEach(function (r) {
+    var o = key[r.game_date_local + "|" + r.opponent + "|" + r.team];
+    r.oppProfile = o ? o.profile : null;
+    r.oppIndex = o ? o.index : null;
+    r.oppMovIndex = o ? o.movIndex : null;
+    r.outcome = (r.score_for == null || r.score_against == null) ? null
+      : (+r.score_for > +r.score_against ? "W" : "L");
+  });
+  return { rows: rows, byTeam: byTeam };
+}
+
+/* Player Load (AUDIT §5.3): RestIndex × minutes, min-max normalised
+   0-100 over the supplied logs. Rest is the player's own days rest;
+   when the API does not send it, it is derived from the player's
+   previous appearance. First/unknown rest uses RestIndex 1 (as 5+). */
+function restIndex(rest) {
+  if (rest === null || rest === undefined || !isFinite(+rest)) return 1;
+  rest = +rest;
+  return rest === 0 ? 5 : rest === 1 ? 4 : rest === 2 ? 3.5
+       : rest === 3 ? 2 : rest === 4 ? 1.5 : 1;
+}
+function annotatePlayerLoads(logs) {
+  var byPlayer = {};
+  logs.forEach(function (l) {
+    l._ms = parseDate(l.game_date);
+    (byPlayer[l.player_id || l.player] = byPlayer[l.player_id || l.player] || []).push(l);
+  });
+  Object.keys(byPlayer).forEach(function (k) {
+    var list = byPlayer[k].sort(function (a,b) { return a._ms - b._ms; });
+    list.forEach(function (l, i) {
+      if (l.player_rest_days == null && i > 0)
+        l.player_rest_days = dayDiff(l._ms, list[i-1]._ms) - 1;
+      l._rawLoad = (l.minutes == null || !isFinite(+l.minutes)) ? null
+        : restIndex(l.player_rest_days) * (+l.minutes);
+    });
+  });
+  var raws = logs.map(function (l) { return l._rawLoad; })
+                 .filter(function (v) { return v !== null; });
+  var mn = raws.length ? Math.min.apply(null, raws) : 0;
+  var mx = raws.length ? Math.max.apply(null, raws) : 0;
+  logs.forEach(function (l) {
+    l.load = l._rawLoad === null ? null
+      : mx > mn ? Math.round(((l._rawLoad - mn) / (mx - mn)) * 100) / 100 * 100 : 0;
+  });
+  return logs;
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate };
+}
+
+/* ---------- browser app ---------- */
+if (typeof document !== "undefined") (function () {
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? "" : s)
+  .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+  .replace(/"/g,"&quot;"); }
+function fmt(v, dp) { return v == null || !isFinite(+v) ? "—" : (+v).toFixed(dp == null ? 0 : dp); }
+function monthName(ms) { return ["January","February","March","April","May","June",
+  "July","August","September","October","November","December"][new Date(ms).getUTCMonth()]; }
+function nickname(name) {
+  var last = String(name).split(" ").pop();
+  return {"Cavaliers":"Cavs","Mavericks":"Mavs","Timberwolves":"Wolves"}[last] || last;
+}
+function profileChip(p) {
+  if (!p) return '<span class="profile p-unknown">Density Unknown</span>';
+  return '<span class="profile p-' + p.replace("+","p") + '">' + esc(p) + "</span>";
+}
+function indexColor(v) { // springgreen -> red
+  if (v == null) return "";
+  var t = Math.max(0, Math.min(100, v)) / 100;
+  return "background:rgb(" + Math.round(0 + 255*t) + "," +
+    Math.round(255 - 140*t) + "," + Math.round(127 - 127*t) + ");color:#17202a";
+}
+
+var now = new Date();
+var latestSeason = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+var state = {
+  season: latestSeason, team: "ATL", date: null,
+  weights: Object.assign({}, DEFAULT_WEIGHTS), rolling: 7,
+  games: [], computed: null, section: "teambyteam",
+  logsByTeam: {}, logsLoading: {}, allLogsLoaded: false,
+  player: null, lastN: 82
+};
+
+function seasonLabel(y) { return y + "-" + String((y + 1) % 100).padStart(2, "0"); }
+
+/* Loader with progress + visible errors. No silent sample fallback. */
+var loaderTimer = null;
+function showLoader(status, pct) {
+  $("loader").classList.remove("hidden");
+  $("loader-retry").classList.add("hidden");
+  $("loader-status").textContent = status;
+  if (pct != null) $("loader-bar").style.width = pct + "%";
+  var started = Date.now();
+  clearInterval(loaderTimer);
+  loaderTimer = setInterval(function () {
+    var s = Math.round((Date.now() - started) / 1000);
+    $("loader-note").textContent = s > 8
+      ? "Still loading (" + s + "s). The API can take a minute to wake up after being idle."
+      : "";
+    var bar = $("loader-bar"), w = parseFloat(bar.style.width) || 5;
+    if (w < 92) bar.style.width = (w + 1.5) + "%";
+  }, 1000);
+}
+function hideLoader() { clearInterval(loaderTimer); $("loader").classList.add("hidden"); }
+function showError(msg) {
+  var b = $("error-banner"); b.textContent = msg; b.classList.remove("hidden");
+}
+function clearError() { $("error-banner").classList.add("hidden"); }
+
+function fetchJSON(url, timeoutMs) {
+  var ctrl = ("AbortController" in window) ? new AbortController() : null;
+  var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 180000) : null;
+  return fetch(url, ctrl ? { signal: ctrl.signal } : {})
+    .then(function (res) {
+      if (timer) clearTimeout(timer);
+      if (!res.ok) throw new Error("HTTP " + res.status + " from " + url);
+      return res.json();
+    })
+    .catch(function (e) {
+      if (timer) clearTimeout(timer);
+      if (e && e.name === "AbortError")
+        throw new Error("Timed out waiting for " + url + ". The API may still be waking up — try Retry.");
+      throw new Error("Could not load " + url + " (" + (e && e.message || e) + ")");
+    });
+}
+function unwrap(payload, key) {
+  if (Array.isArray(payload)) return payload;
+  if (payload && Array.isArray(payload[key])) return payload[key];
+  if (payload && payload.data) {
+    if (Array.isArray(payload.data)) return payload.data;
+    if (Array.isArray(payload.data[key])) return payload.data[key];
+  }
+  return null;
+}
+
+function loadSeason() {
+  clearError();
+  showLoader("Loading " + seasonLabel(state.season) + " schedule from airball_api…", 15);
+  var url = API_BASE + "/v1/schedule?season=" + state.season;
+  return fetchJSON(url).then(function (payload) {
+    var games = unwrap(payload, "games");
+    if (!games || !games.length)
+      throw new Error("The API returned no games for season " + state.season +
+        " (" + url + "). Nothing has been substituted.");
+    state.games = games;
+    state.logsByTeam = {}; state.allLogsLoaded = false; state.player = null;
+    recompute();
+    $("loader-bar").style.width = "100%";
+    hideLoader();
+    renderAll();
+  }).catch(function (e) {
+    $("loader-status").textContent = "Loading failed.";
+    $("loader-note").textContent = e.message;
+    $("loader-retry").classList.remove("hidden");
+    showError(e.message);
+  });
+}
+function recompute() {
+  state.computed = computeSeason(state.games, state.weights, state.rolling);
+  var mine = teamRows();
+  if (!mine.some(function (r) { return r.game_date_local === state.date; }))
+    state.date = mine.length ? mine[0].game_date_local : null;
+}
+function teamRows(tri) {
+  return (state.computed.byTeam[tri || state.team] || []).slice();
+}
+function selectedGame() {
+  return teamRows().filter(function (r) {
+    return r.game_date_local === state.date; })[0] || null;
+}
+function oppRow(g) {
+  return teamRows(g.opponent).filter(function (r) {
+    return r.game_date_local === g.game_date_local; })[0] || null;
+}
+
+/* Player logs, fetched per team on demand and cached for the season. */
+function normaliseLog(l, tri) {
+  function pick() { for (var i = 0; i < arguments.length; i++)
+    if (l[arguments[i]] != null) return l[arguments[i]]; return null; }
+  var pid = pick("player_id","person_id","id");
+  return {
+    player_id: pid != null ? String(pid) : null,
+    player: pick("player","player_name","name") || "Unknown player",
+    headshot_url: pick("headshot_url","photo","Photo","image_url") ||
+      (pid != null ? "https://cdn.nba.com/headshots/nba/latest/260x190/" + pid + ".png" : null),
+    game_date: String(pick("game_date","game_date_local","date") || "").slice(0,10),
+    team: pick("team","team_tricode") || tri,
+    opponent: pick("opponent","opponent_tricode"),
+    is_home: pick("is_home"),
+    minutes: pick("minutes","mins","MINS","min"),
+    player_rest_days: pick("player_rest_days","rest_days","rest","Rest"),
+    team_rest_days: pick("team_rest_days","Team_Rest"),
+    points: pick("points","pts","PTS"),
+    fg_made: pick("fg_made","fgm","FG_M"), fg_attempted: pick("fg_attempted","fga","FG_A"),
+    fg2_made: pick("fg2_made","FG2_M"), fg2_attempted: pick("fg2_attempted","FG2_A"),
+    fg3_made: pick("fg3_made","fg3m","FG3_M"), fg3_attempted: pick("fg3_attempted","fg3a","FG3_A"),
+    ft_made: pick("ft_made","ftm","FT_M"), ft_attempted: pick("ft_attempted","fta","FT_A"),
+    rebounds_offensive: pick("rebounds_offensive","oreb","OffReb"),
+    rebounds_defensive: pick("rebounds_defensive","dreb","DeffReb"),
+    rebounds_total: pick("rebounds_total","reb","TotalReb"),
+    assists: pick("assists","ast","AST"), steals: pick("steals","stl","STL"),
+    blocks: pick("blocks","blk","BLK"), turnovers: pick("turnovers","tov","TOV"),
+    fouls_personal: pick("fouls_personal","personal_fouls","pf","PF"),
+    plus_minus: pick("plus_minus","plusMinus","+/-")
+  };
+}
+function loadLogs(tri) {
+  if (state.logsByTeam[tri]) return Promise.resolve(state.logsByTeam[tri]);
+  if (state.logsLoading[tri]) return state.logsLoading[tri];
+  var url = API_BASE + "/v1/players/game-logs?season=" + state.season + "&team=" + tri;
+  state.logsLoading[tri] = fetchJSON(url).then(function (payload) {
+    var logs = unwrap(payload, "logs");
+    if (!logs) throw new Error("Unexpected player-log response from " + url);
+    state.logsByTeam[tri] = logs.map(function (l) { return normaliseLog(l, tri); });
+    reannotateLoads();
+    delete state.logsLoading[tri];
+    return state.logsByTeam[tri];
+  }).catch(function (e) { delete state.logsLoading[tri]; throw e; });
+  return state.logsLoading[tri];
+}
+/* Load is normalised over every log loaded so far this season; once
+   Player Loads has fetched all 30 teams that is the full season,
+   matching the original. The scope is stated wherever Load is shown. */
+function reannotateLoads() {
+  var all = [];
+  Object.keys(state.logsByTeam).forEach(function (t) {
+    all = all.concat(state.logsByTeam[t]); });
+  annotatePlayerLoads(all);
+  state.allLogsLoaded = Object.keys(state.logsByTeam).length >= 30;
+}
+function loadScopeNote() {
+  var n = Object.keys(state.logsByTeam).length;
+  return state.allLogsLoaded
+    ? "Load is normalised 0–100 over all player-games this season."
+    : "Load is normalised 0–100 over the " + n + " team(s) loaded so far this season; open Player Loads (All Teams) to load all 30 and rescale to the full season.";
+}
+
+/* ---------- generic sortable/searchable table ---------- */
+var tableSeq = 0;
+function dataTable(opts) {
+  var id = "tbl" + (++tableSeq);
+  var rows = opts.rows.slice();
+  var sortKey = null, sortDir = 1, query = "";
+  var wrap = document.createElement("div");
+  function cellHtml(col, row) {
+    var v = row[col.key];
+    if (col.html) return col.html(row);
+    return esc(v == null ? "" : v);
+  }
+  function draw() {
+    var shown = rows.filter(function (r) {
+      if (!query) return true;
+      return opts.columns.some(function (c) {
+        return String(r[c.key] == null ? "" : r[c.key]).toLowerCase()
+          .indexOf(query) >= 0; });
+    });
+    if (sortKey) shown.sort(function (a, b) {
+      var x = a[sortKey], y = b[sortKey];
+      if (x == null) return 1; if (y == null) return -1;
+      return (typeof x === "number" && typeof y === "number" ? x - y
+        : String(x).localeCompare(String(y))) * sortDir;
+    });
+    var h = "";
+    if (opts.caption) h += "<caption>" + esc(opts.caption) + "</caption>";
+    h += "<thead><tr>" + opts.columns.map(function (c) {
+      return '<th data-key="' + c.key + '">' + esc(c.label) +
+        (sortKey === c.key ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</th>";
+    }).join("") + "</tr></thead><tbody>";
+    h += shown.map(function (r) {
+      return "<tr>" + opts.columns.map(function (c) {
+        var style = c.style ? ' style="' + c.style(r) + '"' : "";
+        return "<td" + style + ">" + cellHtml(c, r) + "</td>";
+      }).join("") + "</tr>";
+    }).join("");
+    if (!shown.length)
+      h += '<tr><td colspan="' + opts.columns.length + '">' +
+        esc(opts.empty || "No rows.") + "</td></tr>";
+    h += "</tbody>";
+    wrap.querySelector("table").innerHTML = h;
+    wrap.querySelectorAll("th").forEach(function (th) {
+      th.addEventListener("click", function () {
+        var k = th.getAttribute("data-key");
+        if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = 1; }
+        draw();
+      });
+    });
+    var count = wrap.querySelector(".tbl-count");
+    if (count) count.textContent = shown.length + " of " + rows.length + " rows";
+  }
+  wrap.innerHTML =
+    '<div class="table-tools"><input type="search" placeholder="Search table…" ' +
+    'aria-label="Search table"><span class="tbl-count muted"></span></div>' +
+    '<div class="table-wrap"><table class="data" id="' + id + '"></table></div>';
+  wrap.querySelector("input").addEventListener("input", function (e) {
+    query = e.target.value.toLowerCase(); draw();
+  });
+  draw();
+  return wrap;
+}
+
+/* ---------- modal + toast ---------- */
+function openModal(html, wide) {
+  $("modal-content").innerHTML = html;
+  $("modal").className = wide ? "wide" : "";
+  $("modal-backdrop").classList.remove("hidden");
+}
+function closeModal() { $("modal-backdrop").classList.add("hidden"); }
+$("modal-close").addEventListener("click", closeModal);
+$("modal-backdrop").addEventListener("click", function (e) {
+  if (e.target === this) closeModal();
+});
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape") closeModal();
+});
+var toastTimer = null;
+function toast(msg) {
+  var t = $("toast"); t.textContent = msg; t.classList.remove("hidden");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function () { t.classList.add("hidden"); }, 3000);
+}
+function infoBtn(key, tooltip) {
+  return '<button class="info-btn" type="button" data-info="' + key +
+    '" title="' + esc(tooltip) + '" aria-label="' + esc(tooltip) + '">ⓘ</button>';
+}
+function bindInfo(root) {
+  root.querySelectorAll("[data-info]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      openModal(INFO[b.getAttribute("data-info")]);
+    });
+  });
+}
+var INFO = {
+  about: "<h2>NBA Game Density App</h2>" +
+    '<p><span class="lead">Game Density Simulator</span> — The density of the schedule is different for each team and it may be influenced by different factors, such as travel, travel distance, rest days, etc.</p>' +
+    '<p><span class="lead">Accumulated Games</span> — NBA teams play various games within a week. For example, 3 games in 4 days including a Back to Back (3IN4-B2B). 3 games in 4 days (3IN4). Back to Back (B2B). 1 day rest (1). Two days rest (2). 3 or more rest days (3+). <a href="https://www.nbastuffer.com/2019-2020-nba-schedule-rest-days-analysis/" target="_blank" rel="noopener">For more information on those categories visit NBAstuffer.</a></p>' +
+    '<p><span class="lead">Density Index</span> — When using this app, you can adjust the various factors involved in calculating the density index such as game location, travel, time shift, direction of travel, density, days since last game, etc. You can adjust how much weight you give to each of these factors on the right side menu (the cogs icon).</p>' +
+    '<p><span class="lead">Teams Comparison</span> — There are various options throughout the app to compare a team density index vs the rivals.</p>' +
+    '<p><span class="lead">Player Load</span> — Information about individual player loads accounting for factors including rest days and minutes played.</p>' +
+    '<p>Density profiles are derived from each team\'s game dates: B2B is a game the day after the previous game (0 rest days); 3IN4 is a third game within a 4-day span; 3IN4-B2B is both. Otherwise the profile is the rest days: 1, 2 or 3+. A season opener counts as 3+.</p>' +
+    '<p>If you have any feedback please get in touch via <a href="https://twitter.com/NBAGameDensity" target="_blank" rel="noopener">Twitter</a>.</p>',
+  gamecard: "<h2>Game Dashboard</h2><p>After selecting a season and a team of interest, the date filter will allow users to select specific games.</p><p>This dashboard provides the following metrics for each team:</p>" +
+    '<p><span class="lead">Team Names:</span> Teams taking part in the game.</p>' +
+    '<p><span class="lead">Winning %:</span> Overall winning % for each team on the selected season, up to and including the selected date.</p>' +
+    '<p><span class="lead">Location:</span> Home and Away.</p>' +
+    '<p><span class="lead">Game Score:</span> Including a green dynamic tag highlighting the game winner.</p>' +
+    '<p><span class="lead">Game Profile:</span> Type of game for each team based on rest days, i.e: 1 Rest Day, 2 Rest Days, 3 Rest Days, B2B, 3in4 or 3in4-B2B.</p>' +
+    '<p><span class="lead">Game Index:</span> A schedule density score accounting for different factors. (see schedule density tab for more info).</p>' +
+    '<p><span class="lead">Moving Index:</span> A rolling average of the game index. Users can decide the number of rolling games.</p>' +
+    "<p>The game index factors described above can be adjusted by users using the inputs in the right side bar of the website which is accessible via the 'cogs' icon on the top right part of the header.</p>" +
+    "<h3>Further Functionalities:</h3>" +
+    '<p><span class="lead">Box Scores Button:</span> Basic game stats. Also includes information on Game Loads for each player.</p>' +
+    '<p><span class="lead">Shot Charts:</span> Shot chart for each player in the game. (Not available in this rebuild — there is no shot-chart endpoint yet.)</p>' +
+    '<p><span class="lead">Video Highlights:</span> For most games, video highlights are available.</p>' +
+    '<p><span class="lead">Travel Route:</span> Visual display highlighting travel routes for the selected team prior to a game.</p>',
+  index: "<h2>How is Game Density Index Calculated?</h2>" +
+    "<p>Game index is a schedule density score that ranges between 0 - 100. The higher the number, the more 'schedule stress' for a given game.</p>" +
+    "<p>Game index accounts for the following parameters:</p>" +
+    '<p><span class="lead">Location:</span> Home or Away.</p>' +
+    '<p><span class="lead">Prior Travel:</span> Did the team travel prior to a game?</p>' +
+    '<p><span class="lead">Travel Direction:</span> Eastbound, Westbound or Neutral (North/South without time zone changes).</p>' +
+    '<p><span class="lead">Time Shift Factor:</span> Number of time zones crossed.</p>' +
+    '<p><span class="lead">Elapsed Days:</span> Days since last game.</p>' +
+    '<p><span class="lead">Game Type:</span> Game profile based on 1 Rest Day, 2 Rest Days, 3 Rest Days, B2B, 3in4 or 3in4-B2B.</p>' +
+    "<p>The six factor weights are added together for every team-game, then rescaled 0–100 across all team-games in the selected season. Changing any slider rescales every game, so values are not comparable across seasons or weight settings.</p>" +
+    "<p>Users can adjust any of the above factors by using the inputs in the right side bar of the website which is accessible via the 'cogs' icon on the top right part of the header.</p>" +
+    "<h3>Moving Index</h3><p>Moving Index is a rolling average of the Game Index score. It is set to seven games by default, but users are able to adjust this parameter between 1 and 31 games. The first games of a season, before a full window exists, show 0.</p>",
+  rolling: "<h2>Moving Density Plot</h2><p>A comparison of the moving index for the selected team as well as the opponent.</p><p>There are 3 different elements in this chart:</p>" +
+    '<p><span class="lead">Line Chart:</span> Game to game rolling index for the selected team (orange) vs the opponent teams (blue).</p>' +
+    '<p><span class="lead">Season Boxplots:</span> A boxplot chart showing the distribution of the rolling density index for the whole season, comparing the selected team vs its opponents.</p>' +
+    '<p><span class="lead">Game Outcome Ticks:</span> The ticks at the bottom of the chart will be green if the selected team wins that game, red if it loses.</p>' +
+    "<p>The chart updates every time the user changes the length of the moving window on the right sidebar menu.</p>",
+  outcome: "<h2>Count Tables</h2><p>These tables provide summary counts for different situations in the season for the selected team. Where appropriate, counts are split by game outcomes.</p>",
+  playerload: "<h2>How is Load calculated?</h2><p>Load is an arbitrary number that ranges from 0 to 100. The higher the number the higher the load.</p><p>The load parameter is a product of the number of rest days for each individual player and total minutes played.</p><p>For example, 0 Rest Days X 20mins will result in a higher load than 2 Rest Days x 20mins.</p>",
+  heatmap: "<h2>Moving Density Heat Maps</h2><p>These heatmaps enable users to visualize all team's moving density scores at once.</p><p>This makes it easier to spot patterns and identify periods of higher and lower schedule density for each team.</p><p>Lower scores are displayed as green, while colours become more red as the schedule density increases.</p><p>The length of the moving window can be adjusted using the appropriate input on the right side bar.</p>",
+  flight: "<h2>What are flight routes?</h2><p>Flight routes are estimations of what travel routes and flight paths may look like for each team.</p><p>These are just estimations based on the location of each city and the time elapsed between games.</p><p>It is important to note that these routes may not be accurate representations of how teams actually managed their travel plans.</p>",
+  playerloads: "<h2>Overall Player Load Summary</h2><p>This table provides a summary of different load related metrics. Several drill-down menus are provided for users to slice and explore the data in different ways.</p><p>The main load parameters shown on the table are:</p>" +
+    '<p><span class="lead">Total Load:</span> The sum of the Load for each game the player participated in during the selected period.</p>' +
+    '<p><span class="lead">avg Load:</span> The average of the Load for each game the player participated in during the selected period.</p>' +
+    '<p><span class="lead">Total Mins:</span> Total minutes played during the selected period.</p>' +
+    '<p><span class="lead">avg Mins:</span> Minutes played per game in the selected period.</p>' +
+    '<p><span class="lead">Games:</span> Total number of games the player took part in during the period selected.</p>' +
+    '<p><span class="lead">B2B:</span> Games of type B2B in the selected period.</p>' +
+    '<p><span class="lead">Participation (%):</span> Percentage of games the player took part in during the selected season.</p>'
+};
+
+/* ---------- right controlbar: 5 factor tabs ---------- */
+var CB_TABS = [
+  { icon:"✈", title:"Travel Load Factor", groups:[
+    ["Game Location",[["home","Home Games"],["away","Away Games"]]],
+    ["Travel",[["travelyes","Game with travel"],["travelno","Game without travel"]]],
+    ["Direction",[["east","Direction Eastbound"],["west","Direction Westbound"],
+                  ["neutral","Within same zone"]]]] },
+  { icon:"◐", title:"Time Shift Factor", groups:[
+    ["Time Zones Crossed",[["0neutral","No zone change"],["1east","1 Zone East"],
+      ["2east","2 Zones East"],["3east","3 Zones East"],["1west","1 Zone West"],
+      ["2west","2 Zone West"],["3west","3 Zone West"]]]] },
+  { icon:"◷", title:"Elapsed Days Factor", groups:[
+    ["Days since last game.",[["1day","1 Day"],["2day","2 Days"],["3day","3 Days"],
+      ["4day","4 Days"],["5day","5+ Days"]]]] },
+  { icon:"▤", title:"Game Density Factor", groups:[
+    ["Acummulated Games.",[["G3in4b2b","3 Games in 4 Days + B2B"],
+      ["G3in4","3 Games in 4 Days"],["Gb2b","Back to Back"],["G1d","1 Rest Day"],
+      ["G2d","2 Rest Days"],["G3d","3+ Rest Days"]]]] },
+  { icon:"◎", title:"Density Moving Average", rolling:true }
+];
+var cbActive = 0, recomputeTimer = null;
+function renderControlbar() {
+  $("cb-tabs").innerHTML = CB_TABS.map(function (t, i) {
+    return '<button type="button" data-cb="' + i + '" title="' + esc(t.title) +
+      '" aria-label="' + esc(t.title) + '" class="' + (i === cbActive ? "active" : "") +
+      '">' + t.icon + "</button>";
+  }).join("");
+  $("cb-tabs").querySelectorAll("[data-cb]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      cbActive = +b.getAttribute("data-cb"); renderControlbar();
+    });
+  });
+  var tab = CB_TABS[cbActive], h = '<h3 class="cb-title">' + esc(tab.title) + "</h3>";
+  if (tab.rolling) {
+    h += "<p>A simple moving (or rolling) average is an unweighted mean of the " +
+      "last n games. Use the knob below to determine the n of games to roll over.</p>" +
+      '<div class="knob-wrap"><div class="knob" id="knob-value">' + state.rolling +
+      '</div><label for="rolling-knob">Games</label>' +
+      '<input type="range" id="rolling-knob" min="1" max="31" step="1" value="' +
+      state.rolling + '" style="width:100%;accent-color:#e48b38"></div>';
+  } else {
+    tab.groups.forEach(function (g) {
+      h += '<h4 class="cb-head">' + esc(g[0]) + "</h4>";
+      g[1].forEach(function (s) {
+        h += '<div class="slider-row"><label><span>' + esc(s[1]) + '</span>' +
+          '<span id="val-' + s[0] + '">' + state.weights[s[0]] + "</span></label>" +
+          '<input type="range" min="1" max="5" step="0.5" data-weight="' + s[0] +
+          '" value="' + state.weights[s[0]] + '" aria-label="' + esc(s[1]) + '"></div>';
+      });
+    });
+  }
+  $("cb-body").innerHTML = h;
+  $("cb-body").querySelectorAll("[data-weight]").forEach(function (input) {
+    input.addEventListener("input", function () {
+      state.weights[input.getAttribute("data-weight")] = +input.value;
+      $("val-" + input.getAttribute("data-weight")).textContent = input.value;
+      clearTimeout(recomputeTimer);
+      recomputeTimer = setTimeout(function () { recompute(); renderAll(); }, 120);
+    });
+  });
+  var knob = $("rolling-knob");
+  if (knob) {
+    knob.addEventListener("input", function () { $("knob-value").textContent = knob.value; });
+    knob.addEventListener("change", function () {
+      state.rolling = +knob.value;
+      recompute(); renderAll();
+      toast("Moving Index Set to last " + state.rolling + " Games.");
+    });
+  }
+}
+
+/* ---------- map (embedded simplified North America outline) ---------- */
+/* Simplified outline reused from the Road Trip Report: Natural Earth
+   1:110m (public domain), simplified and embedded. Rings "lon,lat ...;..." */
+var MAP_LAND = "-122.84,49.00 -125.62,50.42 -127.44,50.83 -127.99,51.72 -127.85,52.33 -129.13,52.76 -129.31,53.56 -130.51,54.29 -130.54,54.80 -129.98,55.28 -130.01,55.92 -131.71,56.55 -133.36,58.41 -134.94,59.27 -135.48,59.79 -136.48,59.46 -137.45,58.91 -139.04,60.00 -140.01,60.28 -141.00,60.31 -140.99,69.71 -139.12,69.47 -137.55,68.99 -136.50,68.90 -135.63,69.32 -134.41,69.63 -132.93,69.51 -131.43,69.94 -129.79,70.19 -129.11,69.78 -128.36,70.01 -128.14,70.48 -127.45,70.38 -125.76,69.48 -124.42,70.16 -124.29,69.40 -123.06,69.56 -122.68,69.86 -121.47,69.80 -119.94,69.38 -117.60,69.01 -116.23,68.84 -115.25,68.91 -113.90,68.40 -115.30,67.90 -113.50,67.69 -110.80,67.81 -109.95,67.98 -108.88,67.38 -107.79,67.89 -108.81,68.31 -108.17,68.65 -106.15,68.80 -105.34,68.56 -104.34,68.02 -103.22,68.10 -101.45,67.65 -99.90,67.81 -98.44,67.78 -98.56,68.40 -97.67,68.58 -96.12,68.24 -96.13,67.29 -95.49,68.09 -94.69,68.06 -94.23,69.07 -95.30,69.69 -96.47,70.09 -96.39,71.19 -95.21,71.92 -93.89,71.76 -92.88,71.32 -91.52,70.19 -92.41,69.70 -90.55,69.50 -90.55,68.47 -89.22,69.26 -88.02,68.62 -88.32,67.87 -87.35,67.20 -86.31,67.92 -85.58,68.78 -85.52,69.88 -82.62,69.66 -81.28,69.16 -81.22,68.67 -81.96,68.13 -81.26,67.60 -81.39,67.11 -83.34,66.41 -84.74,66.26 -85.77,66.56 -86.07,66.06 -87.03,65.21 -87.32,64.78 -88.48,64.10 -89.91,64.03 -90.70,63.61 -90.77,62.96 -91.93,62.84 -93.16,62.02 -94.24,60.90 -94.63,60.11 -94.68,58.95 -93.22,58.78 -92.30,57.09 -90.90,57.28 -89.04,56.85 -88.04,56.47 -87.32,56.00 -86.07,55.72 -85.01,55.30 -82.27,55.15 -82.44,54.28 -82.13,53.28 -81.40,52.16 -79.91,51.21 -79.14,51.53 -78.60,52.56 -79.12,54.14 -79.83,54.67 -78.23,55.14 -77.10,55.84 -76.54,56.53 -76.62,57.20 -77.30,58.05 -78.52,58.80 -77.34,59.85 -77.77,60.76 -78.11,62.32 -77.41,62.55 -74.67,62.18 -73.84,62.44 -71.68,61.53 -71.37,61.14 -69.59,61.06 -69.62,60.22 -69.29,58.96 -68.37,58.80 -67.65,58.21 -66.20,58.77 -65.25,59.87 -64.58,60.34 -61.40,56.97 -61.80,56.34 -60.47,55.78 -59.57,55.20 -57.98,54.95 -57.33,54.63 -56.94,53.78 -56.16,53.65 -55.76,53.27 -55.68,52.15 -57.13,51.42 -58.77,51.06 -60.03,50.24 -61.72,50.08 -63.86,50.29 -66.40,50.23 -67.24,49.51 -68.51,49.07 -71.10,46.82 -70.26,46.99 -68.65,48.30 -66.55,49.13 -65.06,49.23 -64.17,48.74 -65.12,48.07 -64.47,46.24 -63.17,45.74 -61.52,45.88 -60.52,47.01 -60.45,46.28 -59.80,45.92 -61.04,45.27 -63.25,44.67 -64.25,44.27 -65.36,43.55 -66.12,43.62 -66.16,44.47 -64.43,45.29 -67.14,45.14 -67.79,45.70 -67.79,47.07 -68.23,47.35 -68.91,47.19 -69.24,47.45 -70.00,46.69 -70.31,45.91 -70.66,45.46 -71.41,45.26 -71.51,45.01 -74.87,45.00 -75.32,44.82 -76.50,44.02 -76.82,43.63 -78.72,43.63 -79.17,43.47 -79.01,43.27 -78.94,42.86 -80.25,42.37 -81.28,42.21 -82.44,41.68 -82.69,41.68 -83.03,41.83 -83.12,42.08 -82.43,42.98 -82.14,43.57 -82.55,45.35 -83.59,45.82 -83.47,45.99 -83.62,46.12 -83.89,46.12 -84.09,46.28 -84.14,46.51 -84.34,46.41 -84.60,46.44 -84.54,46.54 -84.78,46.64 -84.88,46.90 -88.38,48.30 -89.27,48.02 -90.83,48.27 -91.64,48.14 -92.61,48.45 -94.33,48.67 -94.64,48.84 -94.82,49.39 -95.16,49.38 -95.16,49.00 -120.00,49.00;-55.60,51.32 -56.80,49.81 -56.14,50.15 -55.47,49.94 -55.82,49.59 -54.94,49.31 -54.47,49.56 -53.48,49.25 -53.79,48.52 -53.09,48.69 -52.65,47.54 -53.07,46.66 -53.52,46.62 -54.18,46.81 -53.96,47.63 -54.24,47.75 -55.40,46.88 -56.00,46.92 -55.29,47.39 -56.25,47.63 -59.27,47.60 -59.42,47.90 -58.80,48.25 -59.23,48.52 -58.39,49.13 -57.36,50.72 -56.74,51.29 -55.87,51.63 -55.41,51.59;-123.51,48.51 -124.01,48.37 -125.66,48.83 -125.95,49.18 -126.85,49.53 -127.03,49.81 -128.06,49.99 -128.44,50.54 -128.36,50.77 -125.76,50.30 -124.92,49.48 -123.92,49.06;-64.52,49.87 -64.17,49.96 -62.86,49.71 -61.84,49.29 -61.81,49.11 -62.29,49.09 -63.59,49.40;-64.01,47.04 -63.66,46.55 -62.94,46.42 -62.01,46.44 -62.50,46.03 -62.87,45.97 -64.14,46.39 -64.39,46.73;-122.84,49.00 -95.16,49.00 -95.16,49.38 -94.82,49.39 -94.64,48.84 -94.33,48.67 -92.61,48.45 -91.64,48.14 -90.83,48.27 -89.27,48.02 -88.38,48.30 -84.88,46.90 -84.78,46.64 -84.54,46.54 -84.60,46.44 -84.34,46.41 -84.14,46.51 -84.09,46.28 -83.89,46.12 -83.62,46.12 -83.47,45.99 -83.59,45.82 -82.55,45.35 -82.14,43.57 -82.43,42.98 -83.12,42.08 -83.03,41.83 -82.69,41.68 -82.44,41.68 -81.28,42.21 -80.25,42.37 -78.94,42.86 -79.01,43.27 -79.17,43.47 -78.72,43.63 -76.82,43.63 -76.50,44.02 -75.32,44.82 -74.87,45.00 -71.51,45.01 -71.41,45.26 -70.66,45.46 -70.31,45.91 -70.00,46.69 -69.24,47.45 -68.91,47.19 -68.23,47.35 -67.79,47.07 -67.79,45.70 -67.14,45.14 -66.96,44.81 -68.03,44.33 -70.12,43.68 -70.81,42.87 -70.83,42.34 -70.50,41.80 -70.08,41.78 -70.19,42.15 -69.88,41.92 -69.97,41.64 -72.88,41.22 -73.71,40.93 -72.24,41.12 -71.94,40.93 -73.34,40.63 -73.98,40.63 -73.95,40.75 -74.26,40.47 -73.96,40.43 -74.18,39.71 -74.91,38.94 -74.98,39.20 -75.53,39.50 -75.32,38.96 -75.07,38.78 -75.06,38.40 -75.94,37.22 -76.03,37.26 -75.72,37.94 -76.23,38.32 -76.35,39.15 -76.54,38.72 -76.33,38.08 -76.99,38.24 -76.30,37.92 -76.26,36.97 -75.97,36.90 -75.73,35.55 -76.36,34.81 -77.40,34.51 -78.05,33.93 -78.55,33.86 -79.06,33.49 -79.20,33.16 -80.30,32.51 -80.86,32.03 -81.34,31.44 -81.49,30.73 -81.31,30.04 -80.98,29.18 -80.54,28.47 -80.53,28.04 -80.06,26.88 -80.13,25.82 -80.38,25.21 -80.68,25.08 -81.17,25.20 -81.33,25.64 -81.71,25.87 -82.71,27.50 -82.86,27.89 -82.65,28.55 -82.93,29.10 -83.71,29.94 -84.10,30.09 -85.11,29.64 -85.29,29.69 -85.77,30.15 -86.40,30.40 -87.53,30.27 -88.42,30.38 -89.18,30.32 -89.59,30.16 -89.41,29.89 -89.43,29.49 -89.22,29.29 -89.41,29.16 -89.78,29.31 -90.15,29.12 -90.88,29.15 -91.63,29.68 -92.50,29.55 -93.23,29.78 -94.69,29.48 -95.60,28.74 -96.59,28.31 -97.14,27.83 -97.37,27.38 -97.38,26.69 -97.33,26.21 -97.14,25.87 -97.53,25.84 -99.02,26.37 -99.30,26.84 -99.52,27.54 -100.11,28.11 -100.96,29.38 -101.66,29.78 -102.48,29.76 -103.11,28.97 -103.94,29.27 -104.46,29.57 -105.04,30.64 -106.51,31.75 -108.24,31.75 -108.24,31.34 -111.02,31.33 -114.81,32.53 -114.72,32.72 -117.13,32.54 -117.30,33.05 -117.94,33.62 -118.41,33.74 -118.52,34.03 -119.08,34.08 -119.44,34.35 -120.37,34.45 -120.62,34.61 -120.74,35.16 -121.71,36.16 -122.55,37.55 -122.51,37.78 -123.73,38.95 -123.87,39.77 -124.40,40.31 -124.18,41.14 -124.21,42.00 -124.53,42.77 -124.14,43.71 -123.90,45.52 -124.08,46.86 -124.40,47.72 -124.69,48.18 -124.57,48.38 -123.12,48.04 -122.59,47.10 -122.34,47.36 -122.50,48.18;-117.13,32.54 -114.72,32.72 -114.81,32.53 -111.02,31.33 -108.24,31.34 -108.24,31.75 -106.51,31.75 -105.04,30.64 -104.46,29.57 -103.94,29.27 -103.11,28.97 -102.48,29.76 -101.66,29.78 -100.96,29.38 -100.11,28.11 -99.52,27.54 -99.30,26.84 -99.02,26.37 -97.53,25.84 -97.14,25.87 -97.53,24.99 -97.70,24.27 -97.87,22.44 -97.70,21.90 -97.39,21.41 -97.19,20.64 -96.53,19.89 -96.29,19.32 -95.90,18.83 -94.84,18.56 -94.43,18.14 -91.41,18.88 -90.77,19.28 -90.53,19.87 -90.45,20.71 -90.28,21.00 -88.54,21.49 -87.05,21.54 -86.81,21.33 -86.85,20.85 -87.38,20.26 -87.62,19.65 -87.44,19.47 -87.84,18.26 -88.09,18.52 -88.49,18.49 -88.85,17.88 -89.03,18.00 -89.15,17.96 -89.14,17.81 -91.00,17.82 -91.00,17.25 -91.45,17.25 -90.44,16.41 -90.46,16.07 -91.75,16.07 -92.23,15.25 -92.09,15.06 -92.23,14.54 -93.36,15.62 -93.88,15.94 -94.69,16.20 -95.25,16.13 -96.05,15.75 -96.56,15.65 -98.01,16.11 -98.95,16.57 -99.70,16.71 -100.83,17.17 -101.67,17.65 -101.92,17.92 -102.48,17.98 -103.50,18.29 -103.92,18.75 -104.99,19.32 -105.49,19.95 -105.73,20.43 -105.40,20.53 -105.50,20.82 -105.27,21.08 -105.27,21.42 -105.60,21.87 -105.69,22.27 -106.03,22.77 -106.91,23.77 -107.92,24.55 -108.40,25.17 -109.26,25.58 -109.44,25.82 -109.29,26.44 -109.80,26.68 -110.39,27.16 -110.64,27.86 -111.18,27.94 -112.23,28.95 -112.27,29.27 -112.81,30.02 -113.16,30.79 -113.15,31.17 -113.87,31.57 -114.21,31.52 -114.78,31.80 -114.94,31.39 -114.67,30.16 -113.27,28.75 -113.14,28.41 -112.96,28.43 -112.76,27.78 -112.24,27.17 -111.62,26.66 -111.28,25.73 -110.71,24.83 -110.66,24.30 -110.17,24.27 -109.41,23.36 -109.43,23.19 -109.85,22.82 -110.03,22.82 -110.30,23.43 -110.95,24.00 -112.18,24.74 -112.15,25.47 -112.30,26.01 -113.46,26.77 -113.60,26.64 -113.85,26.90 -114.47,27.14 -115.06,27.72 -114.98,27.80 -114.57,27.74 -114.20,28.12 -114.16,28.57 -114.93,29.28 -115.52,29.56 -116.72,31.64";
+function mapSvg(routes, points, labels, height) {
+  var W = 760, H = height || 420, minLon = -130, maxLon = -65, minLat = 21, maxLat = 50;
+  var kx = Math.cos(37 * Math.PI / 180);
+  var scale = Math.min(W / ((maxLon - minLon) * kx), H / (maxLat - minLat));
+  var ox = (W - (maxLon - minLon) * kx * scale) / 2;
+  var oy = (H - (maxLat - minLat) * scale) / 2;
+  function X(lon) { return ox + (lon - minLon) * kx * scale; }
+  function Y(lat) { return oy + (maxLat - lat) * scale; }
+  function arc(a, b) { // quadratic curve standing in for a great circle
+    var x1=X(a[1]), y1=Y(a[0]), x2=X(b[1]), y2=Y(b[0]);
+    var mx=(x1+x2)/2, my=(y1+y2)/2 - Math.hypot(x2-x1,y2-y1)*0.12;
+    return "M"+x1.toFixed(1)+","+y1.toFixed(1)+" Q"+mx.toFixed(1)+","+my.toFixed(1)+
+           " "+x2.toFixed(1)+","+y2.toFixed(1);
+  }
+  var land = MAP_LAND.split(";").map(function (ring) {
+    return "M" + ring.split(" ").map(function (pair) {
+      var p = pair.split(","); return X(+p[0]).toFixed(1) + "," + Y(+p[1]).toFixed(1);
+    }).join("L") + "Z";
+  }).join("");
+  var h = '<svg class="map" viewBox="0 0 ' + W + " " + H + '" role="img">' +
+    '<path class="map-land" d="' + land + '"/>';
+  routes.forEach(function (r) {
+    if (r.from[0] == null || r.to[0] == null) return;
+    h += '<path class="' + (r.selected ? "map-route-sel" : "map-route") +
+      '" ' + (r.color ? 'style="stroke:' + r.color + ';opacity:.8"' : "") +
+      ' d="' + arc(r.from, r.to) + '"/>';
+  });
+  points.forEach(function (p) {
+    if (p[0] == null) return;
+    h += '<circle class="map-point" cx="' + X(p[1]).toFixed(1) + '" cy="' +
+      Y(p[0]).toFixed(1) + '" r="' + (p[2] || 3) + '"' +
+      (p[3] ? ' style="fill:' + p[3] + '"' : "") + "/>";
+  });
+  (labels || []).forEach(function (l) {
+    if (l.lat == null) return;
+    h += '<text class="map-label" x="' + (X(l.lon)+6).toFixed(1) + '" y="' +
+      (Y(l.lat)-6).toFixed(1) + '">' + esc(l.text) + "</text>";
+  });
+  return h + "</svg>";
+}
+
+/* ---------- sidebar daily games ---------- */
+function renderDailyGames() {
+  var el = $("daily-games");
+  if (!state.computed || !state.date) { el.innerHTML = ""; return; }
+  var rows = state.computed.rows.filter(function (r) {
+    return r.game_date_local === state.date && r.is_home &&
+      r.team !== state.team && r.opponent !== state.team;
+  }).sort(function (a,b) { return a.team_name.localeCompare(b.team_name); });
+  var h = '<p class="muted">All games on ' + esc(state.date) + ":</p>";
+  if (!rows.length) {
+    el.innerHTML = h + '<p class="muted">No other games are played on this date</p>';
+    return;
+  }
+  h += '<table class="data"><thead><tr><th> Rest</th><th>Game</th><th>Rest </th></tr></thead><tbody>';
+  rows.forEach(function (r) {
+    h += "<tr><td>" + profileChip(r.profile) + "</td><td>" +
+      esc(nickname(r.team_name || TEAM_NAME[r.team])) + " vs " +
+      esc(nickname(r.opponent_name || TEAM_NAME[r.opponent] || r.opponent)) +
+      "</td><td>" + profileChip(r.oppProfile) + "</td></tr>";
+  });
+  el.innerHTML = h + "</tbody></table>";
+}
+
+/* ---------- Game Card ---------- */
+function winPct(tri, upToMs) {
+  var w = 0, l = 0;
+  teamRows(tri).forEach(function (r) {
+    if (r._ms <= upToMs && r.outcome) { if (r.outcome === "W") w++; else l++; }
+  });
+  return (w + l) ? (w / (w + l)).toFixed(3).replace(/^0/, "") : "—";
+}
+function teamColumn(g, isSelected) {
+  var tri = isSelected ? g.team : g.opponent;
+  var name = isSelected ? (g.team_name || TEAM_NAME[tri])
+                        : (g.opponent_name || TEAM_NAME[tri] || tri);
+  var home = isSelected ? g.is_home : !g.is_home;
+  var pts = isSelected ? g.score_for : g.score_against;
+  var oppPts = isSelected ? g.score_against : g.score_for;
+  var winner = pts != null && oppPts != null && +pts > +oppPts;
+  var profile = isSelected ? g.profile : g.oppProfile;
+  var index = isSelected ? g.index : g.oppIndex;
+  var otherIndex = isSelected ? g.oppIndex : g.index;
+  var mov = isSelected ? g.movIndex : g.oppMovIndex;
+  var otherMov = isSelected ? g.oppMovIndex : g.movIndex;
+  var movHtml;
+  if (mov == null || mov === 0)
+    movHtml = "Not enough games for moving index.";
+  else movHtml = fmt(mov, 1) + (otherMov != null && mov > otherMov
+    ? ' <span class="caret">▲</span>' : "");
+  return "<div>" +
+    '<img class="team-logo" src="' + logoUrl(tri) + '" alt="' + esc(name) +
+      ' logo" onerror="this.style.visibility=\'hidden\'">' +
+    "<div>Win %: " + winPct(tri, g._ms) + "</div>" +
+    "<h1>" + esc(name) + "</h1>" +
+    '<div class="' + (home ? "loc-home" : "loc-away") + '">' +
+      (home ? "Home" : "Away") + "</div>" +
+    "<div>" + (pts == null ? "" : esc(pts) + " pts") + "</div>" +
+    (winner ? '<div><span class="winner-tag"> Winner </span></div>' : "") +
+    "<div>" + (profile
+      ? '<span class="profile p-' + profile.replace("+","p") + '">' +
+        esc(PROFILE_LABEL[profile]) + "</span>"
+      : profileChip(null)) + "</div>" +
+    "<div>Game Index:</div><div><strong>" + fmt(index) + "</strong>" +
+      (otherIndex != null && index > otherIndex ? ' <span class="caret">▲</span>' : "") +
+      "</div>" +
+    "<div>" + state.rolling + " Games Moving Index:</div><div>" + movHtml + "</div>" +
+    "</div>";
+}
+function renderGameCard() {
+  var el = $("tab-gamecard");
+  var mine = teamRows(), g = selectedGame();
+  var h = infoBtn("gamecard", "About This Dashboard") +
+    '<div class="controls-row"><div><label for="date-filter">Select Date</label>' +
+    '<select id="date-filter">' + mine.map(function (r) {
+      return '<option value="' + r.game_date_local + '"' +
+        (r.game_date_local === state.date ? " selected" : "") + ">" +
+        r.game_date_local + " — " + esc(TEAM_NAME[r.team]) + " vs " +
+        esc(r.opponent_name || TEAM_NAME[r.opponent] || r.opponent) + "</option>";
+    }).join("") + "</select></div></div>";
+  if (!g) { el.innerHTML = h + '<p class="empty-state">No games for this team and season.</p>'; return; }
+  var routeHtml, distHtml;
+  if (!g.prevCity || normCity(g.prevCity) === normCity(g.venue_city)) {
+    routeHtml = '<span class="travel-tag"> No Pre-Game Travel </span>';
+    distHtml = "-";
+  } else {
+    routeHtml = "✈ " + esc(g.prevCity) + " - " + esc(g.venue_city);
+    distHtml = g.travel_distance_mi != null ? fmt(g.travel_distance_mi) + " miles"
+      : g.travel_distance_km != null
+        ? fmt(+g.travel_distance_km * 0.621371) + " miles" : "-";
+  }
+  var routes = [], points = [], seenCity = {};
+  mine.forEach(function (r) {
+    if (r.prevLat != null && r.venue_lat != null &&
+        normCity(r.prevCity) !== normCity(r.venue_city))
+      routes.push({ from:[+r.prevLat,+r.prevLon], to:[+r.venue_lat,+r.venue_lon],
+                    selected: r.game_date_local === g.game_date_local });
+    var k = r.venue_city;
+    if (r.venue_lat != null && !seenCity[k]) {
+      seenCity[k] = 1; points.push([+r.venue_lat, +r.venue_lon, 3]);
+    }
+  });
+  var labels = [{ lat: g.venue_lat != null ? +g.venue_lat : null,
+                  lon: g.venue_lon != null ? +g.venue_lon : null, text: g.venue_city }];
+  if (g.prevCity && normCity(g.prevCity) !== normCity(g.venue_city))
+    labels.push({ lat: g.prevLat != null ? +g.prevLat : null,
+                  lon: g.prevLon != null ? +g.prevLon : null, text: g.prevCity });
+  h += '<div class="gamecard-grid">' + teamColumn(g, true) +
+    "<div><h1>" + esc(g.venue_city || "") + "</h1><h5>" + esc(g.venue_name || "") +
+    "</h5><div>" + routeHtml + "</div><div>" + distHtml + "</div>" +
+    '<div class="icon-actions">' +
+    '<button type="button" id="btn-gamestats" style="background:#2e8b57" title="Game Stats" aria-label="Game Stats">▦</button>' +
+    '<button type="button" id="btn-shotchart" style="background:#008b8b" title="Shot Chart" aria-label="Shot Chart">◎</button>' +
+    '<button type="button" id="btn-video" style="background:#c4302b" title="Video Highlights" aria-label="Video Highlights">▶</button>' +
+    "</div>" + mapSvg(routes, points, labels) + "</div>" +
+    teamColumn(g, false) + "</div>";
+  el.innerHTML = h;
+  bindInfo(el);
+  $("date-filter").addEventListener("change", function (e) {
+    state.date = e.target.value; renderGameCard(); renderDailyGames();
+  });
+  $("btn-shotchart").addEventListener("click", function () {
+    openModal("<h2>Shot Chart</h2><p>Shot charts are not available in this " +
+      "rebuild yet: airball_api has no shot-chart endpoint, so there is no " +
+      "shot data to plot for this game. This is a known gap, listed in " +
+      "the README, rather than an empty chart.</p>");
+  });
+  $("btn-video").addEventListener("click", function () {
+    var q = encodeURIComponent("NBA highlights " + (g.team_name || g.team) +
+      " vs " + (g.opponent_name || g.opponent) + " " + g.game_date_local);
+    openModal("<h2>Video Highlights</h2><p>An exact highlights link for this " +
+      "game is not available from the API. This search should find the " +
+      'official highlights:</p><p><a href="https://www.youtube.com/results?search_query=' +
+      q + '" target="_blank" rel="noopener">Search NBA highlights for this game</a></p>');
+  });
+  $("btn-gamestats").addEventListener("click", function () { openGameStats(g); });
+}
+
+function shotCell(made, att) {
+  if (made == null || att == null) return "—";
+  var pct = +att ? (+made / +att).toFixed(2) : "0.00";
+  return made + "/" + att + " (" + pct + ")";
+}
+function openGameStats(g) {
+  openModal("<h2>Game Stats</h2><p>Loading player game logs…</p>", true);
+  Promise.all([loadLogs(g.team), loadLogs(g.opponent)]).then(function () {
+    function tableFor(tri) {
+      var rows = (state.logsByTeam[tri] || []).filter(function (l) {
+        return l.game_date === g.game_date_local;
+      }).sort(function (a,b) { return (b.load||0) - (a.load||0); });
+      if (!rows.length)
+        return '<p class="empty-state">No player game logs for ' +
+          esc(TEAM_NAME[tri] || tri) + " on " + esc(g.game_date_local) +
+          " (unplayed game, or logs not published yet).</p>";
+      return dataTable({ rows: rows, columns: [
+        { key:"player", label:"Player", html:function (r) {
+            return (r.headshot_url ? '<img class="team-logo-sm" src="' +
+              esc(r.headshot_url) + '" alt="" onerror="this.remove()">' : "") +
+              esc(r.player); } },
+        { key:"player_rest_days", label:"Rest (days)" },
+        { key:"minutes", label:"MINS" },
+        { key:"load", label:"Load", html:function (r) { return fmt(r.load); },
+          style:function (r) { return r.load == null ? "" :
+            "background:rgba(255,0,0," + (r.load/130).toFixed(2) + ")"; } },
+        { key:"fg", label:"FG (%)", html:function (r) { return shotCell(r.fg_made, r.fg_attempted); } },
+        { key:"fg2", label:"FG2 (%)", html:function (r) { return shotCell(r.fg2_made, r.fg2_attempted); } },
+        { key:"fg3", label:"FG3 (%)", html:function (r) { return shotCell(r.fg3_made, r.fg3_attempted); } },
+        { key:"ft", label:"FT (%)", html:function (r) { return shotCell(r.ft_made, r.ft_attempted); } },
+        { key:"rebounds_offensive", label:"OffReb" },
+        { key:"rebounds_defensive", label:"DeffReb" },
+        { key:"rebounds_total", label:"TotalReb" },
+        { key:"assists", label:"AST" }, { key:"steals", label:"STL" },
+        { key:"blocks", label:"BLK" }, { key:"turnovers", label:"TOV" },
+        { key:"fouls_personal", label:"PF" }, { key:"points", label:"PTS" },
+        { key:"plus_minus", label:"+/-" }
+      ]});
+    }
+    var holder = document.createElement("div");
+    holder.innerHTML = "<h2>Game Stats</h2>" +
+      '<p><span class="lead">Load</span> is an arbitrary number that ranges from 0 to 100. ' +
+      "The higher the number the higher the load. The load parameter is a product of " +
+      "the number of rest days for each individual player and total minutes played. " +
+      "For example, 0 Rest Days X 20mins will have higher load than 2 Rest Days x 20mins.</p>" +
+      '<div class="controls-row"><div><label for="gs-team">Select Team</label>' +
+      '<select id="gs-team"><option value="' + g.team + '">' +
+      esc(g.team_name || TEAM_NAME[g.team]) + '</option><option value="' + g.opponent +
+      '">' + esc(g.opponent_name || TEAM_NAME[g.opponent]) + "</option></select></div></div>" +
+      '<p class="muted">' + esc(loadScopeNote()) + '</p><div id="gs-table"></div>';
+    $("modal-content").innerHTML = "";
+    $("modal-content").appendChild(holder);
+    function draw() {
+      var t = holder.querySelector("#gs-table"); t.innerHTML = "";
+      t.appendChild(tableFor(holder.querySelector("#gs-team").value));
+    }
+    holder.querySelector("#gs-team").addEventListener("change", draw);
+    draw();
+  }).catch(function (e) {
+    openModal("<h2>Game Stats</h2><p>Could not load player game logs: " +
+      esc(e.message) + "</p>", true);
+  });
+}
+
+/* ---------- Schedule Table ---------- */
+function renderScheduleTable() {
+  var el = $("tab-scheduletable");
+  el.innerHTML = infoBtn("index", "About Game Index");
+  bindInfo(el);
+  var rows = teamRows().map(function (r) {
+    return { month: monthName(r._ms), date: r.game_date_local,
+      location: r.is_home ? "Home" : "Away",
+      team: r.team_name || TEAM_NAME[r.team],
+      opponent: r.opponent_name || TEAM_NAME[r.opponent] || r.opponent,
+      outcome: r.outcome || "", _r: r,
+      score: r.score_for == null ? "-" : r.score_for + " - " + r.score_against,
+      density: r.profile, oppDensity: r.oppProfile,
+      index: r.index, oppIndex: r.oppIndex,
+      movIndex: r.movIndex || null, oppMovIndex: r.oppMovIndex || null };
+  });
+  el.appendChild(dataTable({ rows: rows, columns: [
+    { key:"month", label:"Month" }, { key:"date", label:"Date" },
+    { key:"location", label:"Location", style:function (r) {
+        return "color:" + (r.location === "Home" ? "#1f6f9f" : "#c0392b") + ";font-weight:700"; } },
+    { key:"team", label:"Team" }, { key:"opponent", label:"Opponent" },
+    { key:"outcome", label:"Outcome", style:function (r) {
+        return "color:" + (r.outcome === "W" ? "#0a7d3b" : r.outcome === "L" ? "#c0392b" : "") + ";font-weight:700"; } },
+    { key:"score", label:"Score" },
+    { key:"density", label:"Density", html:function (r) { return profileChip(r.density); } },
+    { key:"oppDensity", label:"Opp Density", html:function (r) { return profileChip(r.oppDensity); } },
+    { key:"index", label:"Index", style:function (r) { return indexColor(r.index); } },
+    { key:"oppIndex", label:"Opp Index", style:function (r) { return indexColor(r.oppIndex); } },
+    { key:"movIndex", label:"movIndex", html:function (r) { return fmt(r.movIndex,1); },
+      style:function (r) { return indexColor(r.movIndex); } },
+    { key:"oppMovIndex", label:"Opp movIndex", html:function (r) { return fmt(r.oppMovIndex,1); },
+      style:function (r) { return indexColor(r.oppMovIndex); } }
+  ]}));
+}
+
+/* ---------- Rolling Density (canvas) ---------- */
+function quantile(sorted, q) {
+  if (!sorted.length) return null;
+  var pos = (sorted.length - 1) * q, base = Math.floor(pos);
+  return sorted[base] + (sorted[base+1] != null
+    ? (pos - base) * (sorted[base+1] - sorted[base]) : 0);
+}
+function renderRolling() {
+  var el = $("tab-rollingdensity");
+  var rows = teamRows().filter(function (r) { return r.movIndex > 0; });
+  el.innerHTML = infoBtn("rolling", "About This Dashboard") +
+    "<h3>Longitudinal Comparison of Index for " +
+    '<span style="color:darkorange">' + esc(TEAM_NAME[state.team]) + "</span> vs " +
+    '<span style="color:steelblue">Opposition</span> for a ' +
+    '<span style="color:red">' + state.rolling + "</span> games moving Window</h3>" +
+    '<canvas class="chart" id="rolling-canvas" width="1100" height="520"></canvas>' +
+    '<p class="muted">Orange: ' + esc(TEAM_NAME[state.team]) +
+    " moving index. Blue: that game's opponent. Ticks at the bottom are green " +
+    "for a win, red for a loss. The first " + (state.rolling - 1) +
+    " games have no full window (moving index 0) and are not plotted. " +
+    "Boxplots on the right summarise the season.</p>";
+  bindInfo(el);
+  var cv = $("rolling-canvas"), ctx = cv.getContext("2d");
+  var W = cv.width, H = cv.height, padL = 46, padB = 34, padT = 16;
+  var plotW = (W - padL - 20) * 0.8, boxX = padL + plotW + 30, boxW = W - boxX - 30;
+  function Y(v) { return padT + (100 - v) / 100 * (H - padT - padB); }
+  ctx.strokeStyle = "#46525e"; ctx.fillStyle = "#aeb9c2"; ctx.font = "12px Arial";
+  for (var v = 0; v <= 100; v += 20) {
+    ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(padL + plotW, Y(v)); ctx.stroke();
+    ctx.fillText(String(v), 14, Y(v) + 4);
+  }
+  if (!rows.length) {
+    ctx.fillStyle = "#fff"; ctx.font = "16px Arial";
+    ctx.fillText("Not enough games for moving index.", padL + 20, H / 2); return;
+  }
+  function X(i) { return padL + (rows.length === 1 ? plotW/2
+    : i / (rows.length - 1) * plotW); }
+  function series(get, color, fill) {
+    ctx.beginPath(); var started = false;
+    rows.forEach(function (r, i) {
+      var val = get(r); if (val == null || val === 0) return;
+      if (!started) { ctx.moveTo(X(i), Y(val)); started = true; }
+      else ctx.lineTo(X(i), Y(val));
+    });
+    if (fill) { ctx.save(); ctx.lineTo(X(rows.length-1), Y(0));
+      ctx.lineTo(X(0), Y(0)); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill(); ctx.restore();
+      ctx.beginPath(); started = false;
+      rows.forEach(function (r, i) { var val = get(r);
+        if (val == null || val === 0) return;
+        if (!started) { ctx.moveTo(X(i), Y(val)); started = true; }
+        else ctx.lineTo(X(i), Y(val)); });
+    }
+    ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke(); ctx.lineWidth = 1;
+    ctx.fillStyle = color;
+    rows.forEach(function (r, i) { var val = get(r);
+      if (val == null || val === 0) return;
+      ctx.beginPath(); ctx.arc(X(i), Y(val), 3, 0, 7); ctx.fill(); });
+  }
+  series(function (r) { return r.oppMovIndex; }, "#1f7fa8", null);
+  series(function (r) { return r.movIndex; }, "darkorange", "rgba(255,140,0,.18)");
+  rows.forEach(function (r, i) { // outcome rug
+    if (!r.outcome) return;
+    ctx.strokeStyle = r.outcome === "W" ? "#2ecc71" : "#e74c3c"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(X(i), H - padB); ctx.lineTo(X(i), H - padB + 12); ctx.stroke();
+  });
+  ctx.lineWidth = 1; ctx.fillStyle = "#aeb9c2";
+  ctx.fillText(rows[0].game_date_local, padL, H - 6);
+  var last = rows[rows.length-1].game_date_local;
+  ctx.fillText(last, padL + plotW - ctx.measureText(last).width, H - 6);
+  function box(values, cx, color, label) {
+    var s = values.filter(function (v) { return v != null && v > 0; })
+                  .sort(function (a,b) { return a-b; });
+    if (!s.length) return;
+    var q1 = quantile(s,.25), med = quantile(s,.5), q3 = quantile(s,.75);
+    var lo = s[0], hi = s[s.length-1], w = boxW * 0.32;
+    ctx.strokeStyle = color; ctx.fillStyle = color;
+    ctx.strokeRect(cx - w/2, Y(q3), w, Y(q1) - Y(q3));
+    ctx.beginPath(); ctx.moveTo(cx - w/2, Y(med)); ctx.lineTo(cx + w/2, Y(med));
+    ctx.moveTo(cx, Y(q3)); ctx.lineTo(cx, Y(hi));
+    ctx.moveTo(cx, Y(q1)); ctx.lineTo(cx, Y(lo));
+    ctx.moveTo(cx - w/4, Y(hi)); ctx.lineTo(cx + w/4, Y(hi));
+    ctx.moveTo(cx - w/4, Y(lo)); ctx.lineTo(cx + w/4, Y(lo)); ctx.stroke();
+    s.forEach(function (val, i) {
+      var jx = cx + ((i * 37) % 21 - 10) / 10 * w * 0.4;
+      ctx.globalAlpha = .45; ctx.beginPath();
+      ctx.arc(jx, Y(val), 2.5, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    });
+    ctx.fillStyle = "#e8edf1";
+    ctx.fillText(label, cx - ctx.measureText(label).width/2, H - 6);
+  }
+  box(rows.map(function (r) { return r.movIndex; }), boxX + boxW*0.28, "darkorange", TEAM_NAME[state.team].split(" ").pop());
+  box(rows.map(function (r) { return r.oppMovIndex; }), boxX + boxW*0.74, "#1f7fa8", "Opposition");
+}
+
+/* ---------- Outcome ---------- */
+function renderOutcome() {
+  var el = $("tab-outcome");
+  el.innerHTML = infoBtn("outcome", "About This Dashboard");
+  bindInfo(el);
+  var rows = teamRows();
+  var combo = [];
+  PROFILES.forEach(function (p) { PROFILES.forEach(function (q) {
+    var games = rows.filter(function (r) {
+      return r.profile === p && r.oppProfile === q && r.outcome; });
+    combo.push({ team: p, opponent: q,
+      W: games.filter(function (r) { return r.outcome === "W"; }).length,
+      L: games.filter(function (r) { return r.outcome === "L"; }).length });
+  }); });
+  var wlCols = [
+    { key:"team", label: TEAM_NAME[state.team],
+      html:function (r) { return profileChip(r.team); } },
+    { key:"opponent", label:"Opponent",
+      html:function (r) { return profileChip(r.opponent); } },
+    { key:"W", label:"W", style:function () { return "background:#bfc9ca;color:darkgreen;font-weight:700"; } },
+    { key:"L", label:"L", style:function () { return "background:#bfc9ca;color:darkred;font-weight:700"; } }
+  ];
+  el.appendChild(dataTable({ rows: combo, columns: wlCols,
+    caption: "Game outcomes for all game density combinations for games played by the selected team and season." }));
+  var ha = ["Home","Away"].map(function (loc) {
+    var games = rows.filter(function (r) {
+      return (r.is_home ? "Home" : "Away") === loc && r.outcome; });
+    return { location: loc,
+      W: games.filter(function (r) { return r.outcome === "W"; }).length,
+      L: games.filter(function (r) { return r.outcome === "L"; }).length };
+  });
+  el.appendChild(dataTable({ rows: ha, caption: "Game outcome by location.",
+    columns: [
+      { key:"location", label: TEAM_NAME[state.team], style:function (r) {
+          return "color:" + (r.location === "Home" ? "#1f6f9f" : "#c0392b") + ";font-weight:700"; } },
+      wlCols[2], wlCols[3] ] }));
+  var counts = PROFILES.map(function (p) {
+    return { type: p,
+      team: rows.filter(function (r) { return r.profile === p; }).length,
+      opposition: rows.filter(function (r) { return r.oppProfile === p; }).length };
+  });
+  el.appendChild(dataTable({ rows: counts,
+    caption: "Density counts by team & opponents..",
+    columns: [
+      { key:"type", label:"", html:function (r) { return profileChip(r.type); } },
+      { key:"team", label: TEAM_NAME[state.team] },
+      { key:"opposition", label:"Opposition" } ] }));
+}
+
+/* ---------- Player Load (Team by Team) ---------- */
+function participation(logs, tri) {
+  var teamDates = {}, byPlayer = {};
+  logs.forEach(function (l) {
+    teamDates[l.game_date] = 1;
+    var k = l.player_id || l.player;
+    (byPlayer[k] = byPlayer[k] || {})[l.game_date] = 1;
+  });
+  var total = Object.keys(teamDates).length;
+  var out = {};
+  Object.keys(byPlayer).forEach(function (k) {
+    out[k] = total ? Math.round(100 * Object.keys(byPlayer[k]).length / total) : null;
+  });
+  return out;
+}
+function renderPlayerLoad() {
+  var el = $("tab-playerload");
+  el.innerHTML = infoBtn("playerload", "About Player Load") +
+    '<p class="muted">Loading player game logs for ' +
+    esc(TEAM_NAME[state.team]) + "…</p>";
+  bindInfo(el);
+  loadLogs(state.team).then(function (logs) {
+    if (!logs.length) {
+      el.innerHTML = infoBtn("playerload", "About Player Load") +
+        '<p class="empty-state">No player game logs returned for ' +
+        esc(TEAM_NAME[state.team]) + " in " + seasonLabel(state.season) +
+        ". Nothing has been substituted.</p>";
+      bindInfo(el); return;
+    }
+    var players = [];
+    var seen = {};
+    logs.forEach(function (l) {
+      var k = l.player_id || l.player;
+      if (!seen[k]) { seen[k] = l; players.push(l); }
+    });
+    players.sort(function (a,b) { return a.player.localeCompare(b.player); });
+    if (!state.player || !seen[state.player])
+      state.player = players[0].player_id || players[0].player;
+    var mine = logs.filter(function (l) {
+      return (l.player_id || l.player) === state.player;
+    }).sort(function (a,b) { return a._ms - b._ms; });
+    var me = seen[state.player];
+
+    /* Full roster heatmap */
+    var dates = Array.from(new Set(logs.map(function (l) { return l.game_date; }))).sort();
+    var byPD = {};
+    logs.forEach(function (l) { byPD[(l.player_id||l.player) + "|" + l.game_date] = l; });
+    var heat = '<div class="heatmap-wrap"><table class="heat"><tbody>' +
+      players.map(function (p) {
+        var k = p.player_id || p.player;
+        return "<tr><th>" + esc(p.player) + "</th>" + dates.map(function (d) {
+          var l = byPD[k + "|" + d];
+          if (!l || l.load == null) return "<td></td>";
+          return '<td title="' + esc(p.player) + " " + d + " Load " + fmt(l.load) +
+            '" style="background:rgba(255,0,0,' + (0.08 + l.load/115).toFixed(2) + ')"></td>';
+        }).join("") + "</tr>";
+      }).join("") + "</tbody></table></div>";
+
+    /* Last N summary (earliest game's rest zeroed, as audited) */
+    var lastN = mine.slice(-Math.max(1, state.lastN));
+    function sumRest(field) {
+      return lastN.reduce(function (s, l, i) {
+        return s + (i === 0 ? 0 : (+l[field] || 0)); }, 0);
+    }
+    var span = lastN.length > 1
+      ? dayDiff(lastN[lastN.length-1]._ms, lastN[0]._ms) : 0;
+    var totalMins = lastN.reduce(function (s,l) { return s + (+l.minutes || 0); }, 0);
+    var meanLoad = lastN.length
+      ? lastN.reduce(function (s,l) { return s + (l.load || 0); }, 0) / lastN.length : 0;
+    var summary = [
+      ["Time Span", Math.trunc(span) + " days"],
+      ["Team Rest", Math.trunc(sumRest("team_rest_days")) + " days"],
+      ["Player Rest", Math.trunc(sumRest("player_rest_days")) + " days"],
+      ["Player Load", Math.trunc(meanLoad)],
+      ["Total Mins", Math.trunc(totalMins)],
+      ["Mins per Game", lastN.length ? Math.trunc(totalMins / lastN.length) : 0]
+    ];
+
+    el.innerHTML = infoBtn("playerload", "About Player Load") +
+      '<details class="box"><summary>Full Roster</summary>' +
+      "<h3>" + esc(TEAM_NAME[state.team]) + " Player Load for Season " +
+      seasonLabel(state.season) + "</h3>" +
+      '<p class="muted">Start of Season &gt; · Regular Season Games · ' +
+      "tile colour is Player Load (white → red). " + esc(loadScopeNote()) + "</p>" +
+      heat + "</details>" +
+      '<div class="box"><h3>Individual Player Load</h3><div class="player-flex">' +
+      "<div>" + (me.headshot_url
+        ? '<img class="headshot" src="' + esc(me.headshot_url) + '" alt="' +
+          esc(me.player) + '" onerror="this.remove()">' : "") +
+      '<select id="player-filter" aria-label="Select Player">' +
+      players.map(function (p) {
+        var k = p.player_id || p.player;
+        return '<option value="' + esc(k) + '"' +
+          (k === state.player ? " selected" : "") + ">" + esc(p.player) + "</option>";
+      }).join("") + "</select>" +
+      '<label class="side-label" for="lastn">Select Last N Games</label>' +
+      '<input type="number" id="lastn" min="1" max="200" placeholder="Enter a number" value="' +
+      state.lastN + '">' +
+      '<table class="data"><tbody>' + summary.map(function (r) {
+        return "<tr><td>" + esc(r[0]) + "</td><td>" + esc(r[1]) + "</td></tr>";
+      }).join("") + "</tbody></table></div>" +
+      "<div><h3>" + esc(me.player) + " played in " + mine.length +
+      " games in the " + seasonLabel(state.season) + " season.</h3>" +
+      '<canvas class="chart" id="load-trend" width="900" height="520"></canvas>' +
+      '<p class="muted">' + esc(loadScopeNote()) + "</p></div>" +
+      "</div></div>";
+    bindInfo(el);
+    $("player-filter").addEventListener("change", function (e) {
+      state.player = e.target.value; renderPlayerLoad();
+    });
+    $("lastn").addEventListener("change", function (e) {
+      state.lastN = Math.max(1, +e.target.value || 82); renderPlayerLoad();
+    });
+    drawLoadTrend(mine);
+  }).catch(function (e) {
+    el.innerHTML = infoBtn("playerload", "About Player Load") +
+      '<p class="empty-state">Could not load player game logs: ' +
+      esc(e.message) + "</p>";
+    bindInfo(el);
+  });
+}
+function drawLoadTrend(mine) {
+  var cv = $("load-trend"); if (!cv) return;
+  var ctx = cv.getContext("2d"), W = cv.width, H = cv.height;
+  var padL = 40, padB = 30, padT = 14;
+  function Y(v) { return padT + (100 - v) / 100 * (H - padT - padB); }
+  var bands = ["#f9ebea","#f5c6c0","#f0a49b","#ea8276","#e46051",
+               "#d64533","#c0392b","#a93226","#7b241c","#641e16"];
+  for (var i = 0; i < 10; i++) {
+    ctx.fillStyle = bands[i]; ctx.globalAlpha = .55;
+    ctx.fillRect(padL, Y((i+1)*10), W - padL - 16, Y(i*10) - Y((i+1)*10));
+    ctx.globalAlpha = 1;
+  }
+  var loads = mine.map(function (l) { return l.load; })
+                  .filter(function (v) { return v != null; });
+  if (!loads.length) return;
+  var mean = loads.reduce(function (a,b) { return a+b; }, 0) / loads.length;
+  var sd = Math.sqrt(loads.reduce(function (s,v) {
+    return s + (v-mean)*(v-mean); }, 0) / loads.length);
+  ctx.strokeStyle = "#fff"; ctx.setLineDash([6,5]);
+  [mean - .5*sd, mean + .5*sd].forEach(function (v) {
+    ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(W-16, Y(v)); ctx.stroke();
+  });
+  ctx.setLineDash([]);
+  function X(i) { return padL + (mine.length === 1 ? (W-padL-16)/2
+    : i / (mine.length-1) * (W-padL-16)); }
+  ctx.strokeStyle = "#17202a"; ctx.lineWidth = 2; ctx.beginPath();
+  var started = false;
+  mine.forEach(function (l, i) {
+    if (l.load == null) return;
+    if (!started) { ctx.moveTo(X(i), Y(l.load)); started = true; }
+    else ctx.lineTo(X(i), Y(l.load));
+  });
+  ctx.stroke(); ctx.fillStyle = "#17202a";
+  mine.forEach(function (l, i) {
+    if (l.load == null) return;
+    ctx.beginPath(); ctx.arc(X(i), Y(l.load), 3.5, 0, 7); ctx.fill();
+  });
+  ctx.lineWidth = 1; ctx.fillStyle = "#e8edf1"; ctx.font = "12px Arial";
+  ctx.fillText(mine[0].game_date, padL, H - 8);
+  var last = mine[mine.length-1].game_date;
+  ctx.fillText(last, W - 16 - ctx.measureText(last).width, H - 8);
+  cv.title = "Player Load by game date. Dashed lines: mean ± 0.5 SD (" +
+    fmt(mean,1) + " ± " + fmt(.5*sd,1) + ").";
+}
+
+/* ---------- All Teams: Density Counts ---------- */
+var densityLocations = { Home: true, Away: true };
+function renderDensityCounts() {
+  var el = $("tab-densitycounts");
+  el.innerHTML =
+    '<div class="controls-row"><div><label>Select Game Location(s)</label>' +
+    '<span class="checks">' +
+    ["Home","Away"].map(function (loc) {
+      return '<label><input type="checkbox" data-loc="' + loc + '"' +
+        (densityLocations[loc] ? " checked" : "") + "> " + loc + "</label>";
+    }).join("") + "</span></div></div><div id='dc-table'></div>";
+  el.querySelectorAll("[data-loc]").forEach(function (c) {
+    c.addEventListener("change", function () {
+      densityLocations[c.getAttribute("data-loc")] = c.checked;
+      renderDensityCounts();
+    });
+  });
+  var order = ["3+","2","1","B2B","3IN4","3IN4-B2B"];
+  var rows = TEAMS.map(function (t) {
+    var games = teamRows(t[0]).filter(function (r) {
+      return densityLocations[r.is_home ? "Home" : "Away"]; });
+    var row = { team: t[1], tri: t[0] };
+    order.forEach(function (p) {
+      row[p] = games.filter(function (r) { return r.profile === p; }).length;
+    });
+    return row;
+  });
+  var cols = [{ key:"team", label:"Team", html:function (r) {
+      return '<img class="team-logo-sm" src="' + logoUrl(r.tri) + '" alt="" ' +
+        'onerror="this.remove()">' + esc(r.team); } }];
+  order.forEach(function (p, i) {
+    cols.push({ key:p, label:p, style:function () {
+      return "background:rgba(255,127,127," + (i / (order.length-1) * .85).toFixed(2) + ")";
+    }});
+  });
+  $("dc-table").appendChild(dataTable({ rows: rows, columns: cols,
+    caption: "Density Type. Count by team for the selected season" }));
+}
+
+/* ---------- All Teams: Heatmap ---------- */
+var heatmapBy = "Teams";
+function renderHeatmap() {
+  var el = $("tab-heatmap");
+  el.innerHTML = infoBtn("heatmap", "More About Heatmaps") +
+    '<div class="controls-row"><span class="checks" role="radiogroup" aria-label="Heatmap values">' +
+    ["Teams","Opponents"].map(function (v) {
+      return '<label><input type="radio" name="by-team" value="' + v + '"' +
+        (heatmapBy === v ? " checked" : "") + "> " + v + "</label>";
+    }).join("") + "</span></div>" +
+    "<h3>" + state.rolling + " Games Rolling Density Index for all Regular Season Games in " +
+    seasonLabel(state.season) + "</h3>" +
+    '<p class="muted">Start of Season &gt; · Regular Season Games · ' +
+    "Rolling Density Index, green (low) to red (high). Games before the " +
+    "first full " + state.rolling + "-game window are not shown.</p>";
+  bindInfo(el);
+  el.querySelectorAll("[name=by-team]").forEach(function (r) {
+    r.addEventListener("change", function () {
+      heatmapBy = r.value; renderHeatmap();
+    });
+  });
+  var maxGames = Math.max.apply(null, TEAMS.map(function (t) {
+    return teamRows(t[0]).length; }));
+  var h = '<div class="heatmap-wrap"><table class="heat"><tbody>';
+  TEAMS.forEach(function (t) {
+    var rows = teamRows(t[0]);
+    h += "<tr><th>" + esc(t[1]) + "</th>";
+    for (var i = 0; i < maxGames; i++) {
+      var r = rows[i];
+      var v = r ? (heatmapBy === "Teams" ? r.movIndex : r.oppMovIndex) : null;
+      if (!r || v == null || v === 0) { h += "<td></td>"; continue; }
+      h += '<td title="' + esc(t[1]) + " game " + (i+1) + " " +
+        r.game_date_local + " vs " + esc(r.opponent) + ": " + fmt(v,1) +
+        '" style="' + indexColor(v) + '"></td>';
+    }
+    h += "</tr>";
+  });
+  el.insertAdjacentHTML("beforeend", h + "</tbody></table></div>");
+}
+
+/* ---------- All Teams: Flight Routes ---------- */
+function renderFlightRoutes() {
+  var el = $("tab-flightroutes");
+  var h = infoBtn("flight", "More About Flight Routes") +
+    "<h3>NBA Regular Season Flight Paths</h3><p>Season: " +
+    seasonLabel(state.season) + '</p><div class="flight-grid">';
+  TEAMS.forEach(function (t) {
+    var routes = [], points = [];
+    teamRows(t[0]).forEach(function (r) {
+      if (r.prevLat != null && r.venue_lat != null &&
+          normCity(r.prevCity) !== normCity(r.venue_city)) {
+        routes.push({ from:[+r.prevLat,+r.prevLon],
+                      to:[+r.venue_lat,+r.venue_lon], color:"#e8175d" });
+        points.push([+r.venue_lat, +r.venue_lon, 4, "cyan"]);
+      }
+    });
+    h += '<div class="flight-cell"><h4>' + esc(t[1]) + "</h4>" +
+      mapSvg(routes, points, [], 300) + "</div>";
+  });
+  h += "</div><p class='muted'>Distances and flight paths are estimations " +
+    "and may not accurately represent actual travel management by teams.</p>";
+  el.innerHTML = h;
+  bindInfo(el);
+}
+
+/* ---------- All Teams: Player Loads ---------- */
+var plFilters = null;
+function weekOfYear(ms) {
+  var d = new Date(ms), start = Date.UTC(d.getUTCFullYear(), 0, 1);
+  return Math.floor((ms - start) / 604800000) + 1;
+}
+function renderPlayerLoads() {
+  var el = $("tab-playerloads");
+  el.innerHTML = infoBtn("playerloads", "About This Table") +
+    '<p class="muted" id="pl-status">Loading player game logs for all 30 teams…</p>';
+  bindInfo(el);
+  var done = 0;
+  Promise.all(TEAMS.map(function (t) {
+    return loadLogs(t[0]).then(function () {
+      done++;
+      var s = $("pl-status");
+      if (s) s.textContent = "Loading player game logs… " + done + " of 30 teams.";
+    });
+  })).then(function () {
+    reannotateLoads();
+    var all = [];
+    TEAMS.forEach(function (t) { all = all.concat(state.logsByTeam[t[0]] || []); });
+    if (!all.length) {
+      el.innerHTML = infoBtn("playerloads", "About This Table") +
+        '<p class="empty-state">No player game logs returned for ' +
+        seasonLabel(state.season) + ". Nothing has been substituted.</p>";
+      bindInfo(el); return;
+    }
+    var months = Array.from(new Set(all.map(function (l) { return monthName(l._ms); })));
+    var monthOrder = ["January","February","March","April","May","June","July",
+      "August","September","October","November","December"];
+    months.sort(function (a,b) { return monthOrder.indexOf(a) - monthOrder.indexOf(b); });
+    var weeks = Array.from(new Set(all.map(function (l) { return weekOfYear(l._ms); })))
+                     .sort(function (a,b) { return a-b; });
+    if (!plFilters || plFilters.season !== state.season)
+      plFilters = { season: state.season,
+        teams: TEAMS.map(function (t) { return t[0]; }),
+        months: months.slice(), weeks: weeks.slice(), metric: "Total Load" };
+    var partByTeam = {};
+    TEAMS.forEach(function (t) {
+      partByTeam[t[0]] = participation(state.logsByTeam[t[0]] || [], t[0]);
+    });
+
+    function multi(id, label, values, selected, labelOf) {
+      return '<div><label for="' + id + '">' + label + '</label>' +
+        '<select id="' + id + '" class="multi" multiple>' +
+        values.map(function (v) {
+          return '<option value="' + esc(v) + '"' +
+            (selected.indexOf(v) >= 0 ? " selected" : "") + ">" +
+            esc(labelOf ? labelOf(v) : v) + "</option>";
+        }).join("") + "</select></div>";
+    }
+    el.innerHTML = infoBtn("playerloads", "About This Table") +
+      '<div class="controls-row">' +
+      multi("pl-teams", "Select Team(s)", TEAMS.map(function (t) { return t[0]; }),
+            plFilters.teams, function (tri) { return TEAM_NAME[tri]; }) +
+      multi("pl-months", "Select Month(s)", months, plFilters.months) +
+      multi("pl-weeks", "Select Week(s) Number", weeks, plFilters.weeks) +
+      '<div><label for="pl-metric">Order by Metric</label><select id="pl-metric">' +
+      ["Total Load","avg Load","Total Mins","avg Mins","Games","B2B","Participation"]
+        .map(function (m) {
+          return '<option' + (m === plFilters.metric ? " selected" : "") + ">" + m + "</option>";
+        }).join("") + "</select></div></div>" +
+      '<p class="muted">Hold Ctrl/Cmd to select several. Week is the calendar ' +
+      "week of the year. " + esc(loadScopeNote()) + '</p><div id="pl-table"></div>';
+    bindInfo(el);
+
+    function draw() {
+      var filtered = all.filter(function (l) {
+        return plFilters.teams.indexOf(l.team) >= 0 &&
+          plFilters.months.indexOf(monthName(l._ms)) >= 0 &&
+          plFilters.weeks.indexOf(weekOfYear(l._ms)) >= 0;
+      });
+      var groups = {};
+      filtered.forEach(function (l) {
+        var k = l.team + "|" + (l.player_id || l.player);
+        (groups[k] = groups[k] || []).push(l);
+      });
+      var rows = Object.keys(groups).map(function (k) {
+        var list = groups[k].sort(function (a,b) { return a._ms - b._ms; });
+        var first = list[0];
+        var totalMins = list.reduce(function (s,l) { return s + (+l.minutes||0); }, 0);
+        var totalLoad = list.reduce(function (s,l) { return s + (l.load||0); }, 0);
+        var b2b = list.filter(function (l, i) {
+          return i > 0 && dayDiff(l._ms, list[i-1]._ms) === 1; }).length;
+        return { photo: first.headshot_url, player: first.player,
+          totalLoad: Math.round(totalLoad * 10) / 10,
+          avgLoad: Math.round(totalLoad / list.length * 10) / 10,
+          totalMins: Math.round(totalMins),
+          avgMins: Math.round(totalMins / list.length * 10) / 10,
+          games: list.length, b2b: b2b,
+          participation: (partByTeam[first.team] || {})[first.player_id || first.player],
+          team: TEAM_NAME[first.team] || first.team, tri: first.team };
+      });
+      var metricKey = { "Total Load":"totalLoad", "avg Load":"avgLoad",
+        "Total Mins":"totalMins", "avg Mins":"avgMins", "Games":"games",
+        "B2B":"b2b", "Participation":"participation" }[plFilters.metric];
+      rows.sort(function (a,b) { return (b[metricKey]||0) - (a[metricKey]||0); });
+      var holder = $("pl-table"); holder.innerHTML = "";
+      holder.appendChild(dataTable({ rows: rows, columns: [
+        { key:"player", label:"Photo", html:function (r) {
+            return r.photo ? '<img class="team-logo-sm" src="' + esc(r.photo) +
+              '" alt="" onerror="this.remove()">' : ""; } },
+        { key:"player", label:"Player" },
+        { key:"totalLoad", label:"Total Load" },
+        { key:"avgLoad", label:"avg Load" },
+        { key:"totalMins", label:"Total Mins" },
+        { key:"avgMins", label:"avg Mins" },
+        { key:"games", label:"Games" },
+        { key:"b2b", label:"B2B" },
+        { key:"participation", label:"Participation (%)" },
+        { key:"team", label:"Team", html:function (r) {
+            return '<img class="team-logo-sm" src="' + logoUrl(r.tri) +
+              '" alt="" onerror="this.remove()">' + esc(r.team); } }
+      ]}));
+    }
+    function selected(id) {
+      return Array.from($(id).selectedOptions).map(function (o) { return o.value; });
+    }
+    $("pl-teams").addEventListener("change", function () {
+      plFilters.teams = selected("pl-teams"); draw(); });
+    $("pl-months").addEventListener("change", function () {
+      plFilters.months = selected("pl-months"); draw(); });
+    $("pl-weeks").addEventListener("change", function () {
+      plFilters.weeks = selected("pl-weeks").map(Number); draw(); });
+    $("pl-metric").addEventListener("change", function (e) {
+      plFilters.metric = e.target.value; draw(); });
+    draw();
+  }).catch(function (e) {
+    el.innerHTML = infoBtn("playerloads", "About This Table") +
+      '<p class="empty-state">Could not load player game logs for all teams: ' +
+      esc(e.message) + "</p>";
+    bindInfo(el);
+  });
+}
+
+/* ---------- Research / Media Articles ---------- */
+function renderArticles() {
+  $("tab-articles").innerHTML =
+    '<div class="controls-row">' +
+    '<div><label for="art-type">Article Type</label>' +
+    '<select id="art-type" class="multi" multiple disabled>' +
+    "<option selected>Research</option><option selected>Media / Others</option>" +
+    "</select></div>" +
+    '<div><label for="art-year">Select Year(s)</label>' +
+    '<input type="range" id="art-year" disabled></div>' +
+    '<div>0 items selected</div></div>' +
+    "<p><strong>The following references are specific to Basketball / NBA. " +
+    "Topics include jet-lag, travel, sleep, home-court advantage, schedule " +
+    "density, etc. | Last update: March 2022 |</strong></p>" +
+    '<p class="empty-state">No articles to show: the articles spreadsheet ' +
+    "(articles.xlsx) is not available to this rebuild, so the Research / " +
+    "Media Articles table is empty. No substitute list has been invented.</p>";
+}
+
+/* ---------- shell wiring ---------- */
+function renderAll() {
+  if (!state.computed) return;
+  renderDailyGames();
+  renderGameCard(); renderScheduleTable(); renderRolling(); renderOutcome();
+  renderDensityCounts(); renderHeatmap(); renderFlightRoutes(); renderArticles();
+  /* Player views fetch logs; only refresh the visible one to avoid
+     30 requests on every slider move. */
+  if (!$("tab-playerload").classList.contains("hidden")) renderPlayerLoad();
+  if (!$("tab-playerloads").classList.contains("hidden")) renderPlayerLoads();
+}
+function showSection(name) {
+  state.section = name;
+  ["teambyteam","allteams","reading"].forEach(function (s) {
+    $("section-" + s).classList.toggle("hidden", s !== name);
+  });
+  if (name === "allteams" &&
+      !$("tab-playerloads").classList.contains("hidden") && state.computed)
+    renderPlayerLoads();
+}
+function wireTabs(barId) {
+  $(barId).querySelectorAll("[data-tab]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      $(barId).querySelectorAll("[data-tab]").forEach(function (x) {
+        x.classList.toggle("active", x === b);
+        $("tab-" + x.getAttribute("data-tab")).classList.toggle("hidden", x !== b);
+      });
+      var tab = b.getAttribute("data-tab");
+      if (!state.computed) return;
+      if (tab === "playerload") renderPlayerLoad();
+      if (tab === "playerloads") renderPlayerLoads();
+    });
+  });
+}
+function init() {
+  var seasonSel = $("season-filter");
+  for (var y = latestSeason; y >= latestSeason - 4; y--) {
+    var o = document.createElement("option");
+    o.value = y; o.textContent = seasonLabel(y);
+    seasonSel.appendChild(o);
+  }
+  seasonSel.value = state.season;
+  seasonSel.addEventListener("change", function () {
+    state.season = +seasonSel.value; state.date = null; plFilters = null;
+    loadSeason();
+  });
+  var teamSel = $("team-filter");
+  TEAMS.forEach(function (t) {
+    var o = document.createElement("option");
+    o.value = t[0]; o.textContent = t[1]; teamSel.appendChild(o);
+  });
+  teamSel.value = state.team;
+  teamSel.addEventListener("change", function () {
+    state.team = teamSel.value; state.player = null;
+    if (state.computed) { recompute(); renderAll(); }
+  });
+  document.querySelectorAll(".menu-head").forEach(function (b) {
+    b.addEventListener("click", function () {
+      showSection(b.getAttribute("data-section"));
+    });
+  });
+  wireTabs("tabs-team"); wireTabs("tabs-all");
+  $("about-btn").addEventListener("click", function () { openModal(INFO.about); });
+  $("controlbar-toggle").addEventListener("click", function () {
+    $("controlbar").classList.toggle("hidden");
+  });
+  $("sidebar-toggle").addEventListener("click", function () {
+    $("sidebar").classList.toggle("hidden");
+  });
+  $("loader-retry").addEventListener("click", loadSeason);
+  renderControlbar();
+  renderArticles();
+  loadSeason();
+}
+init();
+})();

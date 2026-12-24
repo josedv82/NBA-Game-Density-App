@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NBA Schedule Density</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="loader" role="status" aria-live="polite">
+  <div class="loader-box">
+    <div class="loader-title">Loading...</div>
+    <div class="progress"><div id="loader-bar"></div></div>
+    <p id="loader-status">Contacting airball_api…</p>
+    <p id="loader-note" class="muted"></p>
+    <button id="loader-retry" class="btn hidden" type="button">Retry</button>
+  </div>
+</div>
+
+<header id="topbar">
+  <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle sidebar">☰</button>
+  <div class="brand"><span class="hexlogo" aria-hidden="true">⬢</span> NBA Schedule Density</div>
+  <nav class="header-links">
+    <span class="nba-feed" title="NBA Feed">NBA Feed</span>
+    <a href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener" title="Link to app repository.">Code</a>
+    <button id="about-btn" type="button" title="Click to know more about this app.">About</button>
+    <button id="controlbar-toggle" type="button" aria-label="Toggle factor sliders" title="Game Density factors">⚙</button>
+  </nav>
+</header>
+
+<div id="layout">
+  <aside id="sidebar">
+    <label class="side-label" for="season-filter">Select Season:</label>
+    <select id="season-filter"></select>
+
+    <div class="menu-group">
+      <button class="menu-head" type="button" data-section="teambyteam">Team by Team</button>
+      <div class="menu-body" id="menu-teambyteam">
+        <label class="side-label" for="team-filter">Select Team</label>
+        <select id="team-filter"></select>
+        <div id="daily-games"></div>
+      </div>
+    </div>
+    <div class="menu-group">
+      <button class="menu-head" type="button" data-section="allteams">All Teams</button>
+    </div>
+    <div class="menu-group">
+      <button class="menu-head" type="button" data-section="reading">Research / Media Articles</button>
+    </div>
+
+    <div class="promo-box">
+      <h3>airball</h3>
+      <p>After creating this app, I published {airball}. An R package to quickly extract NBA schedule metrics and more since the 1947 season.</p>
+      <a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">Go to airball</a>
+    </div>
+  </aside>
+
+  <main id="content">
+    <div id="error-banner" class="hidden" role="alert"></div>
+
+    <section id="section-teambyteam" class="section">
+      <div class="tabbar" role="tablist" id="tabs-team">
+        <button role="tab" data-tab="gamecard" class="active">Game Card</button>
+        <button role="tab" data-tab="scheduletable">Schedule Table</button>
+        <button role="tab" data-tab="rollingdensity">Rolling Density</button>
+        <button role="tab" data-tab="outcome">Outcome</button>
+        <button role="tab" data-tab="playerload">Player Load</button>
+      </div>
+      <div id="tab-gamecard" class="tabpane"></div>
+      <div id="tab-scheduletable" class="tabpane hidden"></div>
+      <div id="tab-rollingdensity" class="tabpane hidden"></div>
+      <div id="tab-outcome" class="tabpane hidden"></div>
+      <div id="tab-playerload" class="tabpane hidden"></div>
+    </section>
+
+    <section id="section-allteams" class="section hidden">
+      <div class="tabbar" role="tablist" id="tabs-all">
+        <button role="tab" data-tab="densitycounts" class="active">Density Counts</button>
+        <button role="tab" data-tab="heatmap">Heatmap</button>
+        <button role="tab" data-tab="flightroutes">Flight Routes</button>
+        <button role="tab" data-tab="playerloads">Player Loads</button>
+      </div>
+      <div id="tab-densitycounts" class="tabpane"></div>
+      <div id="tab-heatmap" class="tabpane hidden"></div>
+      <div id="tab-flightroutes" class="tabpane hidden"></div>
+      <div id="tab-playerloads" class="tabpane hidden"></div>
+    </section>
+
+    <section id="section-reading" class="section hidden">
+      <div id="tab-articles"></div>
+    </section>
+
+    <footer id="footer">
+      <span>© 2022. Created by Jose Fernandez
+        <a href="https://twitter.com/jfernandez__" target="_blank" rel="noopener" aria-label="Twitter">Twitter</a></span>
+      <span><span class="hexlogo" aria-hidden="true">⬢</span> NBA Game Density APP</span>
+    </footer>
+  </main>
+
+  <aside id="controlbar" class="hidden" aria-label="Game Density factors">
+    <div class="cb-tabs" role="tablist" id="cb-tabs"></div>
+    <div id="cb-body"></div>
+  </aside>
+</div>
+
+<div id="modal-backdrop" class="hidden">
+  <div id="modal" role="dialog" aria-modal="true">
+    <button id="modal-close" type="button" aria-label="Close">×</button>
+    <div id="modal-content"></div>
+  </div>
+</div>
+<div id="toast" class="hidden" role="status"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

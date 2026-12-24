@@ -440,3 +440,22 @@ details.box>summary{margin-bottom:8px}
 .filter-box .controls-row{margin-top:12px}
 .kpi-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
 @media(max-width:760px){.section-head h3{font-size:20px}.gamecard-grid{grid-template-columns:1fr}.team-logo{width:84px;height:84px}}
+
+/* defect fixes 20261224o */
+.month-bars{height:190px;align-items:stretch}
+.month-bar{justify-content:flex-end}
+.month-track{height:118px;width:100%;display:flex;align-items:flex-end;justify-content:center}
+.month-fill{height:auto}
+.cal-legend{display:inline-flex;flex-wrap:wrap;gap:6px 16px;align-items:center;margin-left:6px}
+.cal-legend span{display:inline-flex;align-items:center;gap:5px}
+.cal-legend i{margin:0}
+table.heat col.heat-name{width:158px}
+table.heat th{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:10px}
+table.heat td{height:18px}
+.map-label{font-size:15px;paint-order:stroke;stroke:#f7f1e5;stroke-width:4px;stroke-linejoin:round}
+.next-stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}
+.next-stats span{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.07em}
+.next-stats strong{display:block;color:var(--ink);font-size:16px;letter-spacing:0;text-transform:none;margin-top:2px}
+.diverge-left,.diverge-right{background:#efe7d7;border-radius:999px;height:14px;overflow:hidden}
+.diverge-left i,.diverge-right i{height:14px}
+@media(max-width:760px){table.heat col.heat-name{width:104px}table.heat th{font-size:10px}}

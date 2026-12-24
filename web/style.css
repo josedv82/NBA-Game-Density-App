@@ -103,3 +103,17 @@ table.heat th{background:none;color:var(--text);text-align:left;padding:2px 6px 
 .empty-state{border:1px dashed var(--line);padding:26px;text-align:center;color:var(--muted);border-radius:4px}
 details.box summary{cursor:pointer;font-weight:700;font-size:16px}
 @media(max-width:900px){#sidebar{position:fixed;z-index:50;height:100%;overflow:auto}#controlbar{position:fixed;right:0;z-index:50;height:100%}.gamecard-grid,.player-flex{grid-template-columns:1fr}}
+
+.sk{background:linear-gradient(90deg,#2b333c,#3a4552,#2b333c);background-size:200% 100%;animation:sk 1.4s infinite;border-radius:4px;margin-bottom:12px}
+.sk-title{height:34px;width:45%}.sk-tabs{height:42px}.sk-body{height:420px}
+@keyframes sk{to{background-position:-200% 0}}
+@media(max-width:760px){
+ #sidebar{width:min(84vw,320px);flex-basis:auto;transform:translateX(-105%);transition:transform .25s;box-shadow:4px 0 18px rgba(0,0,0,.5)}
+ #sidebar.open{transform:none} #sidebar.closed{display:block}
+ #controlbar{width:min(88vw,320px)}
+ #content{padding:10px}.tabbar{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch}
+ .tabbar button{white-space:nowrap;padding:10px 12px}
+ .brand{font-size:16px}.nba-feed{display:none}.header-links{gap:10px}
+ .team-logo{width:96px;height:96px}.gamecard-grid h1{font-size:20px}
+ table.data{font-size:12px}.controls-row select,.controls-row input{min-width:0;width:100%}
+}

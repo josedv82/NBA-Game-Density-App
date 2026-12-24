@@ -230,6 +230,18 @@ var state = {
   player: null, lastN: 82
 };
 
+/* Shareable URL state: ?team=DEN&season=2026&tab=heatmap&section=allteams */
+var urlParams = new URLSearchParams(location.search);
+if (urlParams.get("season")) state.season = +urlParams.get("season") || state.season;
+if (urlParams.get("team")) state.team = urlParams.get("team").toUpperCase();
+if (urlParams.get("section")) state.section = urlParams.get("section");
+state.tab = urlParams.get("tab") || null;
+function syncURL() {
+  var p = new URLSearchParams();
+  p.set("team", state.team); p.set("season", state.season);
+  p.set("section", state.section); if (state.tab) p.set("tab", state.tab);
+  history.replaceState(null, "", location.pathname + "?" + p.toString());
+}
 function seasonLabel(y) { return y + "-" + String((y + 1) % 100).padStart(2, "0"); }
 
 /* Loader with progress + visible errors. No silent sample fallback. */
@@ -283,7 +295,7 @@ function unwrap(payload, key) {
 }
 
 function loadSeason() {
-  clearError();
+  clearError(); syncURL(); var sk=$("skeleton"); if(sk) sk.classList.remove("hidden");
   showLoader("Loading " + seasonLabel(state.season) + " schedule from airball_api…", 15);
   var url = API_BASE + "/v1/schedule?season=" + state.season;
   return fetchJSON(url).then(function (payload) {
@@ -295,8 +307,7 @@ function loadSeason() {
     state.logsByTeam = {}; state.allLogsLoaded = false; state.player = null;
     recompute();
     $("loader-bar").style.width = "100%";
-    hideLoader();
-    renderAll();
+    hideLoader(); var sk2=$("skeleton"); if(sk2) sk2.classList.add("hidden"); renderAll();
   }).catch(function (e) {
     $("loader-status").textContent = "Loading failed.";
     $("loader-note").textContent = e.message;
@@ -498,8 +509,6 @@ var INFO = {
     "<p>The game index factors described above can be adjusted by users using the inputs in the right side bar of the website which is accessible via the 'cogs' icon on the top right part of the header.</p>" +
     "<h3>Further Functionalities:</h3>" +
     '<p><span class="lead">Box Scores Button:</span> Basic game stats. Also includes information on Game Loads for each player.</p>' +
-    '<p><span class="lead">Shot Charts:</span> Shot chart for each player in the game. (Not available in this rebuild — there is no shot-chart endpoint yet.)</p>' +
-    '<p><span class="lead">Video Highlights:</span> For most games, video highlights are available.</p>' +
     '<p><span class="lead">Travel Route:</span> Visual display highlighting travel routes for the selected team prior to a game.</p>',
   index: "<h2>How is Game Density Index Calculated?</h2>" +
     "<p>Game index is a schedule density score that ranges between 0 - 100. The higher the number, the more 'schedule stress' for a given game.</p>" +
@@ -759,28 +768,12 @@ function renderGameCard() {
     "</h5><div>" + routeHtml + "</div><div>" + distHtml + "</div>" +
     '<div class="icon-actions">' +
     '<button type="button" id="btn-gamestats" style="background:#2e8b57" title="Game Stats" aria-label="Game Stats">▦</button>' +
-    '<button type="button" id="btn-shotchart" style="background:#008b8b" title="Shot Chart" aria-label="Shot Chart">◎</button>' +
-    '<button type="button" id="btn-video" style="background:#c4302b" title="Video Highlights" aria-label="Video Highlights">▶</button>' +
     "</div>" + mapSvg(routes, points, labels) + "</div>" +
     teamColumn(g, false) + "</div>";
   el.innerHTML = h;
   bindInfo(el);
   $("date-filter").addEventListener("change", function (e) {
     state.date = e.target.value; renderGameCard(); renderDailyGames();
-  });
-  $("btn-shotchart").addEventListener("click", function () {
-    openModal("<h2>Shot Chart</h2><p>Shot charts are not available in this " +
-      "rebuild yet: airball_api has no shot-chart endpoint, so there is no " +
-      "shot data to plot for this game. This is a known gap, listed in " +
-      "the README, rather than an empty chart.</p>");
-  });
-  $("btn-video").addEventListener("click", function () {
-    var q = encodeURIComponent("NBA highlights " + (g.team_name || g.team) +
-      " vs " + (g.opponent_name || g.opponent) + " " + g.game_date_local);
-    openModal("<h2>Video Highlights</h2><p>An exact highlights link for this " +
-      "game is not available from the API. This search should find the " +
-      'official highlights:</p><p><a href="https://www.youtube.com/results?search_query=' +
-      q + '" target="_blank" rel="noopener">Search NBA highlights for this game</a></p>');
   });
   $("btn-gamestats").addEventListener("click", function () { openGameStats(g); });
 }
@@ -1434,39 +1427,20 @@ function renderPlayerLoads() {
   });
 }
 
-/* ---------- Research / Media Articles ---------- */
-function renderArticles() {
-  $("tab-articles").innerHTML =
-    '<div class="controls-row">' +
-    '<div><label for="art-type">Article Type</label>' +
-    '<select id="art-type" class="multi" multiple disabled>' +
-    "<option selected>Research</option><option selected>Media / Others</option>" +
-    "</select></div>" +
-    '<div><label for="art-year">Select Year(s)</label>' +
-    '<input type="range" id="art-year" disabled></div>' +
-    '<div>0 items selected</div></div>' +
-    "<p><strong>The following references are specific to Basketball / NBA. " +
-    "Topics include jet-lag, travel, sleep, home-court advantage, schedule " +
-    "density, etc. | Last update: March 2022 |</strong></p>" +
-    '<p class="empty-state">No articles to show: the articles spreadsheet ' +
-    "(articles.xlsx) is not available to this rebuild, so the Research / " +
-    "Media Articles table is empty. No substitute list has been invented.</p>";
-}
-
 /* ---------- shell wiring ---------- */
 function renderAll() {
   if (!state.computed) return;
   renderDailyGames();
   renderGameCard(); renderScheduleTable(); renderRolling(); renderOutcome();
-  renderDensityCounts(); renderHeatmap(); renderFlightRoutes(); renderArticles();
+  renderDensityCounts(); renderHeatmap(); renderFlightRoutes();
   /* Player views fetch logs; only refresh the visible one to avoid
      30 requests on every slider move. */
   if (!$("tab-playerload").classList.contains("hidden")) renderPlayerLoad();
   if (!$("tab-playerloads").classList.contains("hidden")) renderPlayerLoads();
 }
 function showSection(name) {
-  state.section = name;
-  ["teambyteam","allteams","reading"].forEach(function (s) {
+  state.section = name; syncURL();
+  ["teambyteam","allteams"].forEach(function (s) {
     $("section-" + s).classList.toggle("hidden", s !== name);
   });
   if (name === "allteams" &&
@@ -1480,7 +1454,7 @@ function wireTabs(barId) {
         x.classList.toggle("active", x === b);
         $("tab-" + x.getAttribute("data-tab")).classList.toggle("hidden", x !== b);
       });
-      var tab = b.getAttribute("data-tab");
+      var tab = b.getAttribute("data-tab"); state.tab = tab; syncURL();
       if (!state.computed) return;
       if (tab === "playerload") renderPlayerLoad();
       if (tab === "playerloads") renderPlayerLoads();
@@ -1506,7 +1480,7 @@ function init() {
   });
   teamSel.value = state.team;
   teamSel.addEventListener("change", function () {
-    state.team = teamSel.value; state.player = null;
+    state.team = teamSel.value; state.player = null; syncURL();
     if (state.computed) { recompute(); renderAll(); }
   });
   document.querySelectorAll(".menu-head").forEach(function (b) {
@@ -1520,11 +1494,13 @@ function init() {
     $("controlbar").classList.toggle("hidden");
   });
   $("sidebar-toggle").addEventListener("click", function () {
-    $("sidebar").classList.toggle("hidden");
+    $("sidebar").classList.toggle("open"); $("sidebar").classList.toggle("closed");
   });
   $("loader-retry").addEventListener("click", loadSeason);
   renderControlbar();
-  renderArticles();
+  if (state.section === "allteams") showSection("allteams");
+  if (state.tab) { var tb=document.querySelector('[data-tab="'+state.tab+'"]'); if(tb) tb.click(); }
+  if (window.innerWidth <= 760) $("sidebar").classList.add("closed");
   loadSeason();
 }
 init();

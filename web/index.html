@@ -21,7 +21,7 @@
   <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle sidebar">☰</button>
   <div class="brand"><span class="hexlogo" aria-hidden="true">⬢</span> NBA Schedule Density</div>
   <nav class="header-links">
-    <span class="nba-feed" title="NBA Feed">NBA Feed</span>
+    <a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a>
     <a href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener" title="Link to app repository.">Code</a>
     <button id="about-btn" type="button" title="Click to know more about this app.">About</button>
     <button id="controlbar-toggle" type="button" aria-label="Toggle factor sliders" title="Game Density factors">⚙</button>
@@ -46,22 +46,23 @@
     </div>
 
     <div class="promo-box">
-      <h3>airball</h3>
-      <p>After creating this app, I published {airball}. An R package to quickly extract NBA schedule metrics and more since the 1947 season.</p>
-      <a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">Go to airball</a>
+      <h3>airball suite</h3>
+      <p>Schedule, travel, rest and injury data come from airball and airball_api. Same engine behind the Road Trip Report and the schedule model.</p>
+      <p><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> ·
+      <a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> ·
+      <a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a></p>
     </div>
   </aside>
 
   <main id="content">
     <div id="error-banner" class="hidden" role="alert"></div><div id="skeleton" aria-hidden="true"><div class="sk sk-title"></div><div class="sk sk-tabs"></div><div class="sk sk-body"></div></div>
 
+    <div id="verdict" class="verdict hidden" aria-live="polite"></div>
     <section id="section-teambyteam" class="section">
       <div class="tabbar" role="tablist" id="tabs-team">
-        <button role="tab" data-tab="gamecard" class="active">Game Card</button>
-        <button role="tab" data-tab="scheduletable">Schedule Table</button>
-        <button role="tab" data-tab="rollingdensity">Rolling Density</button>
-        <button role="tab" data-tab="outcome">Outcome</button>
-        <button role="tab" data-tab="playerload">Player Load</button>
+        <button role="tab" data-tab="gamecard" class="active">1 · Game Card</button>
+        <button role="tab" data-tab="playerload">2 · Players &amp; Injuries</button>
+        <button role="tab" data-tab="density">3 · Density</button>
       </div>
       <div id="tab-gamecard" class="tabpane"></div>
       <div id="tab-scheduletable" class="tabpane hidden"></div>
@@ -72,10 +73,8 @@
 
     <section id="section-allteams" class="section hidden">
       <div class="tabbar" role="tablist" id="tabs-all">
-        <button role="tab" data-tab="densitycounts" class="active">Density Counts</button>
-        <button role="tab" data-tab="heatmap">Heatmap</button>
-        <button role="tab" data-tab="flightroutes">Flight Routes</button>
-        <button role="tab" data-tab="playerloads">Player Loads</button>
+        <button role="tab" data-tab="densityall" class="active">1 · League Density</button>
+        <button role="tab" data-tab="playerloads">2 · Player Loads</button>
       </div>
       <div id="tab-densitycounts" class="tabpane"></div>
       <div id="tab-heatmap" class="tabpane hidden"></div>
@@ -86,7 +85,7 @@
 
     <footer id="footer">
       <span>© 2022. Created by Jose Fernandez
-        <a href="https://twitter.com/jfernandez__" target="_blank" rel="noopener" aria-label="Twitter">Twitter</a></span>
+        <a href="https://x.com/the_hidden_game" target="_blank" rel="noopener" aria-label="X">X</a></span>
       <span><span class="hexlogo" aria-hidden="true">⬢</span> NBA Game Density APP</span>
     </footer>
   </main>

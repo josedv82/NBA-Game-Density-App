@@ -115,7 +115,7 @@ table.data tbody tr:hover td{background:#fbf7ee}
 .travel-tag{background:var(--brick);color:#fff;padding:4px 12px;border-radius:999px}
 .caret{color:var(--green)}
 .icon-actions{display:flex;gap:12px;justify-content:center;margin:14px 0}
-.icon-actions button{border:0;color:#fff;width:46px;height:46px;border-radius:12px;font-size:20px;cursor:pointer}
+.icon-actions button{border:0;background:#1d2422;color:#fffdf8;width:46px;height:46px;border-radius:12px;font-size:20px;cursor:pointer}
 
 /* charts, maps, heat */
 svg.map{width:100%;height:auto;background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius)}
@@ -248,7 +248,7 @@ table.cal th{color:var(--muted);text-align:left;padding:2px 4px;white-space:nowr
 .month-fill{width:100%;max-width:44px;background:var(--brick);border-radius:6px 6px 0 0;min-height:3px}
 .month-bar span{font-weight:700;font-size:13px;font-variant-numeric:tabular-nums}
 .month-bar small{color:var(--muted);text-transform:uppercase;font-size:10.5px;letter-spacing:.08em}
-.mix-row{display:grid;grid-template-columns:110px 1fr 34px;align-items:center;gap:12px;margin:10px 0}
+.mix-row{display:grid;grid-template-columns:minmax(110px,auto) 1fr 34px;align-items:center;gap:12px;margin:10px 0}
 .mix-track{background:#eae2d2;border-radius:999px;height:14px;overflow:hidden}
 .mix-fill{background:var(--blue);height:100%;border-radius:999px;min-width:0}
 .mix-row strong{text-align:right;font-variant-numeric:tabular-nums}
@@ -288,7 +288,7 @@ table.cal th:first-child{width:52px}
 table.heat td{width:auto;height:18px}
 .tabbar{flex-wrap:wrap;overflow:visible}
 .daily-list{list-style:none;margin:8px 0;padding:0;display:grid;gap:4px}
-.daily-list button{width:100%;display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;
+.daily-list button{width:100%;display:grid;grid-template-columns:1fr;gap:4px;align-items:start;text-align:left;
  background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:6px 8px;cursor:pointer;font:inherit;font-size:13px;text-align:left}
 .daily-list button:hover{border-color:var(--line2)}
 .daily-list span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -479,3 +479,6 @@ html{overflow-x:clip}body{overflow-x:clip}
  table.data th,table.data td{padding:6px 4px}
  .game-nav{flex-wrap:wrap}
 }
+
+.daily-names{font-weight:700;white-space:normal}
+.daily-rest{display:flex;gap:6px;flex-wrap:wrap}

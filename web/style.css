@@ -287,7 +287,7 @@ table.data thead th{position:sticky;top:0;background:var(--card);
 .roster-row{width:100%;min-height:52px;padding:6px 4px;text-align:left;
   border-bottom:1px solid var(--line)}
 .roster-row.active{background:#f3ead9;font-weight:600}
-.spark{width:96px;height:30px}
+.spark{width:90px;height:30px}
 .spark polyline{fill:none;stroke:var(--red);stroke-width:2}
 .roster-change{display:flex;align-items:center;gap:6px}
 .roster-change i{display:block;height:10px;border-radius:3px}
@@ -507,4 +507,28 @@ body.panel-open{overflow:hidden}
   .title-actions{width:100%}
   .example-row{grid-template-columns:1.4fr 1fr 32px}
   .example-row small{display:none}
+}
+
+/* eight-fault review: schedule table fits a laptop without sideways
+   scrolling (short team names in app.js), map labels get a halo. */
+table.data.schedule-table{table-layout:fixed;font-size:13px}
+table.data.schedule-table th,table.data.schedule-table td{padding:8px 7px}
+table.data.schedule-table th:nth-child(1){width:76px}
+table.data.schedule-table th:nth-child(2){width:126px}
+table.data.schedule-table th:nth-child(3){width:90px}
+table.data.schedule-table th:nth-child(4){width:108px}
+table.data.schedule-table th:nth-child(5){width:108px}
+table.data.schedule-table th:nth-child(6){width:76px}
+table.data.schedule-table th:nth-child(7){width:66px}
+table.data.schedule-table th:nth-child(8){width:66px}
+table.data.schedule-table td:nth-child(2),
+table.data.schedule-table td:nth-child(4),
+table.data.schedule-table td:nth-child(5){white-space:normal}
+.map-label{paint-order:stroke;stroke:#f7f1e5;stroke-width:3px;stroke-linejoin:round}
+@media (max-width:699px){
+  table.data.schedule-table{min-width:640px}
+}
+
+@media (max-width:699px){
+  .map-label{font-size:16px}
 }

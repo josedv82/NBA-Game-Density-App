@@ -419,3 +419,33 @@ test("fine-tuning survives a quick slider move", () => {
   const at20 = applyQuickSliders(base, { rest:2, travel:1, zones:1, homeAway:1 });
   assert.equal(at20.Gb2b, 10); // fine edit scaled, not reset to preset 8
 });
+
+const { availabilityAnchor, filterLogsToSchedule } = require("../app.js");
+test("availability anchor: today in season, final date when finished", () => {
+  const running = [{ game_date_local: "2026-10-21" },
+                   { game_date_local: "2027-04-11" }];
+  assert.deepEqual(availabilityAnchor(running, "2026-12-24"),
+    { date: "2026-12-24", finished: false });
+  const finished = [{ game_date_local: "2025-10-21" },
+                    { game_date_local: "2026-04-12" }];
+  assert.deepEqual(availabilityAnchor(finished, "2026-12-24"),
+    { date: "2026-04-12", finished: true });
+  assert.deepEqual(availabilityAnchor([], "2026-12-24"),
+    { date: "2026-12-24", finished: false });
+});
+test("player logs: playoff games outside the schedule are left out", () => {
+  const rows = [{ game_date_local: "2026-04-12", opponent: "SAS" },
+                { game_date_local: "2026-04-10", opponent: "LAL" }];
+  const logs = [
+    { game_date: "2026-04-10", opponent: "LAL", minutes: 30 },
+    { game_date: "2026-04-12", opponent: "SAS", minutes: 32 },
+    { game_date: "2026-04-18", opponent: "MIN", minutes: 36 }, // playoff
+    { game_date: "2026-04-20", opponent: "MIN", minutes: 34 }  // playoff
+  ];
+  assert.equal(filterLogsToSchedule(logs, rows).length, 2);
+  // a log naming a different opponent on a schedule date is not that game
+  assert.equal(filterLogsToSchedule(
+    [{ game_date: "2026-04-12", opponent: "MIN" }], rows).length, 0);
+  // no schedule loaded yet: keep logs rather than blanking the screen
+  assert.equal(filterLogsToSchedule(logs, []).length, 4);
+});

@@ -335,24 +335,9 @@ function returnRamp(logs, returnMs){
     mpg14:mpg(after), baselineMpg:mpg(before)};
 }
 
-/* Injury listings only exist up to games already played / today. Anchor the
-   31-day window there, never to a future selected game (season-end default
-   showed an empty future window). */
-function injuryWindow(selected, rows, todayStr){
-  var played=(rows||[]).filter(function(r){return r.outcome||r.score_for!=null;})
-    .map(function(r){return r.game_date_local;}).sort();
-  var latestPlayed=played.length?played[played.length-1]:null;
-  var cap=todayStr;
-  if(latestPlayed&&latestPlayed<cap) cap=latestPlayed;
-  var to=(!selected||selected>cap)?cap:selected;
-  var d0=new Date(to+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
-  return {from:d0.toISOString().slice(0,10), to:to,
-          capped:!!(selected&&selected>cap), latestPlayed:latestPlayed};
-}
-
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty, injuryWindow };
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty };
 }
 
 /* ---------- browser app ---------- */
@@ -744,7 +729,7 @@ function renderControlbar() {
       '<div class="knob-wrap"><div class="knob" id="knob-value">' + state.rolling +
       '</div><label for="rolling-knob">Games</label>' +
       '<input type="range" id="rolling-knob" min="1" max="31" step="1" value="' +
-      state.rolling + '" style="width:100%;accent-color:#e48b38"></div>';
+      state.rolling + '" style="width:100%;accent-color:#b3402a"></div>';
   } else {
     tab.groups.forEach(function (g) {
       h += '<h4 class="cb-head">' + esc(g[0]) + "</h4>";
@@ -1081,8 +1066,8 @@ function injuryEvents(data){
   return out;
 }
 function injuryCount(tri, date){
-  var win=injuryWindow(date, state.computed?teamRows(tri):[], new Date().toISOString().slice(0,10));
-  return fetchJSON(API_BASE+"/v1/teams/"+tri+"/players/road-trip?from="+win.from+"&days=31")
+  var d0=new Date(date+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
+  return fetchJSON(API_BASE+"/v1/teams/"+tri+"/players/road-trip?from="+d0.toISOString().slice(0,10)+"&days=31")
    .then(function(p){return injuryEvents(p.data||p).length;});
 }
 function loadCompareInjuries(g){
@@ -1202,9 +1187,9 @@ function renderRolling() {
   var rows = teamRows().filter(function (r) { return r.movIndex > 0; });
   el.innerHTML = infoBtn("rolling", "About This Dashboard") +
     "<h3>Longitudinal Comparison of Index for " +
-    '<span style="color:darkorange">' + esc(TEAM_NAME[state.team]) + "</span> vs " +
-    '<span style="color:steelblue">Opposition</span> for a ' +
-    '<span style="color:red">' + state.rolling + "</span> games moving Window</h3>" +
+    '<span style="color:#b3402a">' + esc(TEAM_NAME[state.team]) + "</span> vs " +
+    '<span style="color:#245a7a">Opposition</span> for a ' +
+    '<span style="color:#b3402a">' + state.rolling + "</span> games moving Window</h3>" +
     '<canvas class="chart" id="rolling-canvas" width="1100" height="520"></canvas>' +
     '<p class="muted">Orange: ' + esc(TEAM_NAME[state.team]) +
     " moving index. Blue: that game's opponent. Ticks at the bottom are green " +
@@ -1221,13 +1206,13 @@ function renderRolling() {
   var W = cv.width, H = cv.height, padL = 46, padB = 34, padT = 16;
   var plotW = (W - padL - 20) * 0.8, boxX = padL + plotW + 30, boxW = W - boxX - 30;
   function Y(v) { return padT + (100 - v) / 100 * (H - padT - padB); }
-  ctx.strokeStyle = "#46525e"; ctx.fillStyle = "#aeb9c2"; ctx.font = "12px Arial";
+  ctx.strokeStyle = "#cbbfa9"; ctx.fillStyle = "#5f6a64"; ctx.font = "12px sans-serif";
   for (var v = 0; v <= 100; v += 20) {
     ctx.beginPath(); ctx.moveTo(padL, Y(v)); ctx.lineTo(padL + plotW, Y(v)); ctx.stroke();
     ctx.fillText(String(v), 14, Y(v) + 4);
   }
   if (!rows.length) {
-    ctx.fillStyle = "#fff"; ctx.font = "16px Arial";
+    ctx.fillStyle = "#1d2422"; ctx.font = "600 15px Georgia,serif";
     ctx.fillText("Not enough games for moving index.", padL + 20, H / 2); return;
   }
   function X(i) { return padL + (rows.length === 1 ? plotW/2
@@ -1261,7 +1246,7 @@ function renderRolling() {
     ctx.strokeStyle = r.outcome === "W" ? "#2ecc71" : "#e74c3c"; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.moveTo(X(i), H - padB); ctx.lineTo(X(i), H - padB + 12); ctx.stroke();
   });
-  ctx.lineWidth = 1; ctx.fillStyle = "#aeb9c2";
+  ctx.lineWidth = 1; ctx.fillStyle = "#5f6a64";
   ctx.fillText(rows[0].game_date_local, padL, H - 6);
   var last = rows[rows.length-1].game_date_local;
   ctx.fillText(last, padL + plotW - ctx.measureText(last).width, H - 6);
@@ -1283,7 +1268,7 @@ function renderRolling() {
       ctx.globalAlpha = .45; ctx.beginPath();
       ctx.arc(jx, Y(val), 2.5, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
     });
-    ctx.fillStyle = "#e8edf1";
+    ctx.fillStyle = "#1d2422";
     ctx.fillText(label, cx - ctx.measureText(label).width/2, H - 6);
   }
   box(rows.map(function (r) { return r.movIndex; }), boxX + boxW*0.28, "darkorange", TEAM_NAME[state.team].split(" ").pop());
@@ -1469,9 +1454,7 @@ function renderPlayerLoad() {
      "</tbody></table></div><p class='muted'>Exposure facts only. No injury-risk probability, no readiness verdict.</p>";
     el.appendChild(loadBox);
     (function(){ var from=state.season+"-10-01";
-      var win=injuryWindow(state.date, teamRows(), new Date().toISOString().slice(0,10));
-      var days=Math.max(1,Math.min(240,Math.round((new Date(win.to)-new Date(from))/86400000)+1));
-      fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days="+days)
+      fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days=240")
       .then(function(p){ var ev=injuryEvents(p.data||p);
         var mineEv=ev.filter(function(e){return String(e.player||"").toLowerCase()===String(me.player).toLowerCase();});
         var cell=$("return-ramp"); if(!cell) return;
@@ -1529,7 +1512,7 @@ function drawLoadTrend(mine) {
     if (l.load == null) return;
     ctx.beginPath(); ctx.arc(X(i), Y(l.load), 3.5, 0, 7); ctx.fill();
   });
-  ctx.lineWidth = 1; ctx.fillStyle = "#e8edf1"; ctx.font = "12px Arial";
+  ctx.lineWidth = 1; ctx.fillStyle = "#1d2422"; ctx.font = "12px sans-serif";
   ctx.fillText(mine[0].game_date, padL, H - 8);
   var last = mine[mine.length-1].game_date;
   ctx.fillText(last, W - 16 - ctx.measureText(last).width, H - 8);
@@ -1808,11 +1791,10 @@ function renderVerdict() {
 }
 /* ---------- injuries / availability (factual spells, no risk score) ---------- */
 function renderInjuries(holder) {
-  var win = injuryWindow(state.date, state.computed?teamRows():[],
-                         new Date().toISOString().slice(0,10));
-  var fromStr = win.from;
-  var winLabel=fromStr+" to "+win.to+
-    (win.capped?" (latest 31 days available; selected game is in the future)":"");
+  var from = state.date || (state.season+"-10-01");
+  var d0 = new Date(from+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
+  var fromStr = d0.toISOString().slice(0,10);
+  var winLabel=fromStr+" to "+from;
   holder.innerHTML = "<h3>Availability — injury listings, "+winLabel+"</h3><p class='muted'>Loading…</p>";
   fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+fromStr+"&days=31")
    .then(function(p){ var data=p.data||p;

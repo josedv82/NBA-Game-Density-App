@@ -955,8 +955,20 @@ function factorValue(v, isFlag) {
    win, highest at the top, lowest at the bottom. x is [factor, value, SHAP]. */
 function forceRows(factors, p) {
   return p.x.map(function (x) {
-    var f = factors[x[0]];
-    return { name: f[0], meaning: f[1], value: factorValue(x[1], f[2]), shap: x[2] };
+    var f = factors[x[0]], name = f[0], meaning = f[1];
+    /* The model's Elo carries over between seasons; the Elo in the
+       comparison above restarts at 1500 each season. Same name, different
+       number (typically ~80 points apart), so label and explain it. */
+    if (name === "Home Elo" || name === "Away Elo") {
+      name += " (model)";
+      if (meaning.indexOf("restarts") < 0) meaning +=
+        " This is the model's Elo: it carries over from last season" +
+        " (pulled part-way back to 1500), while the Elo in the comparison" +
+        " above restarts at 1500 every season, so the two numbers differ," +
+        " typically by about 80 points. Both are right; they are not the" +
+        " same rating.";
+    }
+    return { name: name, meaning: meaning, value: factorValue(x[1], f[2]), shap: x[2] };
   }).sort(function (a, b) { return b.shap - a.shap; });
 }
 
@@ -1559,7 +1571,7 @@ var GLOSSARY = [
   ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
-  ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update."],
+  ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update. The Elo in the Game comparison restarts at 1500 every season. The win-chance model carries its Elo over from last season (pulled part-way back to 1500), so its arrows say Home Elo (model) and Away Elo (model) and the numbers differ, typically by about 80 points."],
   ["Player load","Minutes combined with how little rest the player had, on a fixed 0 to 100 scale. Exposure, not risk."],
   ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
   ["Availability","Players listed Out, Doubtful or Questionable on the newest official report; day-to-day (DTD) in the feed is shown as Questionable. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],

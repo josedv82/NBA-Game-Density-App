@@ -24,14 +24,20 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   score, a map of how each team got there, who is out, and the box score
   once the game has been played. The game picker is one line that opens
   over the page, with Coming up and Played as separate tabs, and the
-  comparison includes the earliest each team can be asleep.
+  comparison includes the earliest each team can be asleep. A Win
+  chance card sits under the comparison for each team's next game and
+  for games already played (never a later game): both teams' chances
+  adding to 100, and 12 SHAP arrows, highest first, showing what pushed
+  the model each way. Blue is the chosen team, red the opponent.
 - **Players** — who is available and who is carrying more than usual:
   players out on the newest official report, minutes and load game by
   game, and the whole roster as a heatmap. Facts only, no risk score and
   no prediction about who will miss a game.
 - **League** — where a team stands against everyone else: schedule
   density with a strip for every team, rest patterns, travel with a map,
-  and player loads across all 30 teams.
+  player loads across all 30 teams, and a Model view: how often the win
+  chance is right, whether 65% really means 65%, and what the model
+  learns from.
 
 The **Weights** button opens a panel over any screen. It shows what a hard
 game looks like under the current weights, three presets (Default,
@@ -83,6 +89,20 @@ separately and do not change the score. Day-to-day (DTD) in the feed is
 shown as Questionable under Out now. Out and Doubtful count as a whole
 player in difficulty; Questionable counts as half a player.
 
+**Win chance.** A separate XGBoost model, published by the
+[NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
+repo as small JSON files this page reads; the League Model view shows
+its track record. It is shown only for each team's next game and for
+games already played, because form, strength and injuries change after
+every game. Games today and tomorrow use the newest injury report
+(players listed Out only); once a game starts its prediction is frozen.
+Difficulty stays on every game, because it covers them all; win chance
+replaces it only on the Team screen's dark next-game card. One naming
+trap: the model's Elo carries over from last season, while the Elo in
+the Game comparison restarts at 1500 every season, so the arrows say
+"Home Elo (model)" / "Away Elo (model)" and the numbers differ,
+typically by about 80 points. Both are right.
+
 **Player load.** For each player-game, minutes are multiplied by a rest
 factor (5 for no rest days, down to 1 for five or more), then rescaled
 against a fixed ceiling of 240 weighted minutes, so 100 always means
@@ -93,7 +113,10 @@ exposure, not risk.
 ## Data
 
 Schedule, player game logs and injury listings come from
-[airball_api](https://airball-api.onrender.com). The API can take a while
+[airball_api](https://airball-api.onrender.com). Win chance comes from
+the model repo's published files (`win-chance-<season>.json` and
+`model-card.json`), updated three times a day in season; if that file
+fails to load, the rest of the page still works. The API can take a while
 to wake up after being idle, so the page shows a loading frame and then a
 note while it waits, and shows the error with a Try again button if a
 request fails. There is no built-in sample data.
@@ -113,7 +136,8 @@ The tests cover the density labels, the density and difficulty sums, the
 rolling average, player load, who counts as out (including DTD counting
 half), the Cup final staying in rest and density but out of the totals,
 the Next stretch sums, pinch points, earliest sleep, next road trip and
-game picker groups, the verdict sentences on
+game picker groups, win chance showing for the next game only and the
+model-Elo arrow labels, the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
 2026 (`tests/fixture-2026-12-24.json`).
@@ -124,5 +148,9 @@ each screen, the Weights examples, old-link handling, and Denver's
   the schedule data.
 - [airball_api](https://github.com/josedv82/airball_api) — the API this
   page reads from.
+- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
+  — the win-chance model behind the Game card and League Model view.
 - [NBA Game Density App](https://github.com/josedv82/NBA-Game-Density-App)
-  — the original Shiny app this page follows.
+  — the original Shiny app this page follows. The old Road Trip Report
+  and prediction sites now forward here: Next stretch is the road-trip
+  view, and League, Model is the predictions' new home.

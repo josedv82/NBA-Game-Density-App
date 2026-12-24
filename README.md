@@ -6,11 +6,15 @@ the last five seasons.
 
 Live: https://josedv82.github.io/NBA-Game-Density-App/web/
 
-The web app in `web/` is the current version: verdict first, opponent
-side-by-side comparison, players and injury listings, season calendar
-heatmap, historical season compare, and a browser-local watchlist that
-flags upcoming back-to-backs and 2+ day rest deficits. The Shiny app
-below is the original.
+The web app in `web/` is the current version, and now the only app:
+verdict first, opponent side-by-side comparison, players and injury
+listings, season calendar heatmap, historical season compare, and a
+browser-local watchlist that flags upcoming back-to-backs and 2+ day
+rest deficits. The Road Trip Report lives inside it as Team, Next
+stretch, and the win-probability model as the Game screen's Win chance
+card (next game and played games only) plus League, Model. The old
+Road Trip Report and prediction sites forward to those screens. The
+Shiny app below is the original.
 
 ## What it shows
 
@@ -56,8 +60,8 @@ game-log data.
 
 - [airball](https://github.com/josedv82/airball) — the schedule engine
 - [airball_api](https://github.com/josedv82/airball_api) — the API
-- [Road Trip Report](https://github.com/josedv82/road-trip-report) — team window report
-- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier) — win probability model
+- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier) — the win-chance model; its predictions now show in this app, and its old site forwards to League, Model
+- [Road Trip Report](https://github.com/josedv82/road-trip-report) — retired as a separate app; it forwards to Team, Next stretch in this app
 
 ## Licence
 

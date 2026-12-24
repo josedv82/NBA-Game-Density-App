@@ -152,7 +152,6 @@ each screen, the Weights examples, old-link handling, and Denver's
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
   — the win-chance model behind the Game card and League Model view.
 - [NBA Schedule Density](https://github.com/josedv82/NBA-Game-Density-App)
-  — this repo. The old Road Trip Report and prediction sites now
-  forward here: Next stretch is the road-trip view, and League, Model
-  is the predictions' new home. Jose Fernandez on X:
+  — this repo. Next stretch is the stretch view, and League, Model
+  is the predictions' home. Jose Fernandez on X:
   [@the_hidden_game](https://x.com/the_hidden_game).

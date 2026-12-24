@@ -135,3 +135,7 @@ table.cal th{color:var(--muted);text-align:left;padding:2px 4px;white-space:nowr
 .cal-empty{background:#232e38;border-radius:3px;width:52px;height:26px}
 .watch-team{margin:10px 0}.watch-team ul{margin:6px 0}
 @media(max-width:760px){.cal-game{width:42px;font-size:10px}}
+.factor-row{display:grid;grid-template-columns:1fr 140px 48px;gap:10px;align-items:center;margin:6px 0}
+.factor-bar{background:#1d2731;height:12px;border-radius:3px;overflow:hidden;display:block}
+.factor-bar i{display:block;height:100%}.factor-bar i.harder{background:#d9534f}.factor-bar i.easier{background:#2e8b57}
+@media(max-width:760px){.factor-row{grid-template-columns:1fr 80px 44px}}

@@ -154,6 +154,7 @@ function computeSeason(games, weights, rolling) {
       : (+r.score_for > +r.score_against ? "W" : "L");
   });
   var eloState=annotateEloForm(rows);
+  rows.forEach(function(r){var d=gameDifficulty(r,null); r.difficulty=d.score; r.difficultyBand=d.band;});
   return { rows: rows, byTeam: byTeam, elo: eloState.elo };
 }
 
@@ -249,6 +250,8 @@ function annotateEloForm(rows){
       var last=history[team].slice(-10);
       row.formW=last.filter(function(x){return x==="W";}).length;
       row.formL=last.length-row.formW;
+      var olast=history[opp].slice(-10);
+      row.oppFormW=olast.filter(function(x){return x==="W";}).length;
       row.winPctBefore=history[team].length?
         Math.round(1000*history[team].filter(function(x){return x==="W";}).length/history[team].length)/1000:null;
     }
@@ -262,6 +265,31 @@ function annotateEloForm(rows){
     }
   });
   return {elo:elo,history:history};
+}
+
+/* Per-game difficulty: model-free index, base 50, plain factors.
+   Positive = harder for the selected team. Not a win probability. */
+function gameDifficulty(g, injDiff){
+  function clamp(v,lo,hi){return Math.max(lo,Math.min(hi,v));}
+  function r1(v){return Math.round(v*10)/10;}
+  var f=[];
+  var elo=clamp(-(g.eloDiff||0)/10,-20,20);
+  f.push({label:"Opponent strength (Elo "+(g.oppEloBefore||"—")+" vs "+(g.eloBefore||"—")+")",value:r1(elo)});
+  var form=clamp(((g.oppFormW!=null?g.oppFormW:5)-(g.formW||0)),-10,10);
+  f.push({label:"Recent form (last 10)",value:r1(form)});
+  var restDiff=(g.restDays!=null&&g.oppRestDays!=null)?g.restDays-g.oppRestDays:0;
+  f.push({label:"Rest difference ("+(restDiff>0?"+":"")+restDiff+" days)",value:r1(clamp(-restDiff*4,-12,12))});
+  f.push({label:g.is_home?"Home game":"Away game",value:g.is_home?-3:3});
+  var travel=clamp((+g.travel_distance_km||0)/500,0,8);
+  f.push({label:"Travel into game ("+Math.round(+g.travel_distance_km||0)+" km)",value:r1(travel)});
+  var b2b=(g.profile==="B2B"||g.profile==="3IN4-B2B")?8:(g.profile==="3IN4"?5:0);
+  f.push({label:"Density profile ("+g.profile+")",value:b2b});
+  var alt=+g.venue_elevation_m||0;
+  f.push({label:"Altitude ("+Math.round(alt)+" m)",value:alt>=1500?5:alt>=1000?2:0});
+  if(injDiff!=null) f.push({label:"Injury listings difference",value:r1(clamp(injDiff*2,-8,8))});
+  var score=Math.round(clamp(50+f.reduce(function(a,x){return a+x.value;},0),0,100));
+  var band=score<35?"Easier":score<45?"Manageable":score<55?"Even":score<65?"Hard":"Very hard";
+  return {score:score,band:band,factors:f};
 }
 
 /* Load analysis (factual exposure, no risk probability). */
@@ -309,7 +337,7 @@ function returnRamp(logs, returnMs){
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm };
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty };
 }
 
 /* ---------- browser app ---------- */
@@ -987,7 +1015,13 @@ function opponentCompare(g){
   function row(label,a,b){ return "<tr><th>"+label+"</th><td>"+a+"</td><td>"+b+"</td></tr>"; }
   function travel(r){ return r.travel_distance_km!=null?fmt(r.travel_distance_km)+" km":(r.travelled?"Travelled":"No travel"); }
   var watched=watchlist.indexOf(state.team)>=0;
-  return '<div class="box compare-box"><h3>Opponent side by side — '+esc(g.game_date_local)+'</h3>'+
+  var diff=gameDifficulty(g,null);
+  return '<div class="box compare-box"><h3>Game difficulty: '+diff.score+'/100 — '+diff.band+'</h3>'+
+   '<p class="muted">Model-free difficulty index for '+esc(TEAM_NAME[g.team])+'. Base 50. Positive factors make it harder, negative easier. Not a win probability.</p>'+
+   diff.factors.map(function(x){ var w=Math.min(100,Math.abs(x.value)*5);
+     return '<div class="factor-row"><span>'+esc(x.label)+'</span><span class="factor-bar"><i style="width:'+w+'%" class="'+(x.value>0?"harder":x.value<0?"easier":"")+'"></i></span><strong>'+(x.value>0?"+":"")+x.value+'</strong></div>';}).join("")+
+   '<p class="muted" id="diff-injuries">Injury listings loading — difficulty will update with availability difference.</p></div>'+
+   '<div class="box compare-box"><h3>Opponent side by side — '+esc(g.game_date_local)+'</h3>'+
    '<button type="button" id="watch-btn" class="preset-btn">'+(watched?"★ Watching "+esc(state.team)+" — remove":"☆ Watch "+esc(state.team))+'</button>'+
    '<div class="table-wrap"><table class="data compare"><thead><tr><th></th><th>'+esc(TEAM_NAME[g.team])+'</th><th>'+esc(TEAM_NAME[g.opponent]||g.opponent)+'</th></tr></thead><tbody>'+
    row("Elo before",fmt(g.eloBefore),fmt(o.eloBefore))+
@@ -1012,6 +1046,11 @@ function injuryCount(tri, date){
    .then(function(p){var inj=(p.data||p).injuries||{}; var ev=inj.events||inj.spells||[]; return ev.length;});
 }
 function loadCompareInjuries(g){
+  Promise.all([injuryCount(g.team,g.game_date_local),injuryCount(g.opponent,g.game_date_local)])
+   .then(function(ns){ var el=$("diff-injuries"); if(!el)return;
+     var d=gameDifficulty(g,ns[0]-ns[1]);
+     el.textContent="With injury listings ("+ns[0]+" vs "+ns[1]+"): difficulty "+d.score+"/100 — "+d.band+".";
+   }).catch(function(){ var el=$("diff-injuries"); if(el)el.textContent="Injury listings unavailable; difficulty excludes availability."; });
   injuryCount(g.team,g.game_date_local).then(function(n){var e=$("cmp-inj-home"); if(e)e.textContent=n;})
    .catch(function(){var e=$("cmp-inj-home"); if(e)e.textContent="unavailable";});
   injuryCount(g.opponent,g.game_date_local).then(function(n){var e=$("cmp-inj-opp"); if(e)e.textContent=n;})
@@ -1088,7 +1127,7 @@ function renderScheduleTable() {
       outcome: r.outcome || "", _r: r,
       score: r.score_for == null ? "-" : r.score_for + " - " + r.score_against,
       density: r.profile, oppDensity: r.oppProfile,
-      index: r.index, oppIndex: r.oppIndex,
+      index: r.index, oppIndex: r.oppIndex, difficulty:r.difficulty, difficultyBand:r.difficultyBand,
       movIndex: r.movIndex || null, oppMovIndex: r.oppMovIndex || null };
   });
   el.appendChild(dataTable({ rows: rows, columns: [
@@ -1101,6 +1140,7 @@ function renderScheduleTable() {
     { key:"score", label:"Score" },
     { key:"density", label:"Density", html:function (r) { return profileChip(r.density); } },
     { key:"oppDensity", label:"Opp Density", html:function (r) { return profileChip(r.oppDensity); } },
+    { key:"difficulty", label:"Difficulty", html:function(r){return r.difficulty+" · "+esc(r.difficultyBand);}, style:function(r){return indexColor(r.difficulty);} },
     { key:"index", label:"Index", style:function (r) { return indexColor(r.index); } },
     { key:"oppIndex", label:"Opp Index", style:function (r) { return indexColor(r.oppIndex); } },
     { key:"movIndex", label:"movIndex", html:function (r) { return fmt(r.movIndex,1); },

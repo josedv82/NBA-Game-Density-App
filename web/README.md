@@ -1,65 +1,85 @@
 # NBA Schedule Density
 
-A static web version of the NBA Game Density app. It looks at how dense each
-team's schedule is: rest days, back-to-backs, three games in four days,
-travel, time-zone changes, and how those stack up against the opponent.
+A static web app that looks at how dense each team's schedule is: rest
+days, back-to-backs, three games in four days, travel, time-zone changes,
+and how those stack up against the opponent.
 
 Open `index.html` in a browser, or serve the folder with any static file
-server. There is no build step and no library to install.
+server. There is no build step and no library to install. The two fonts
+(Source Serif 4 for headings, Inter for text) are hosted in this folder,
+embedded in `fonts.css`, so the page makes no font requests to anyone else.
 
-## What is in it
+## The four screens
 
-- **Overview** — verdict, key numbers (density index and league rank, Elo,
-  record, back-to-backs, rest deficits, travel), density by month, rest
-  profile mix, hardest games and the next game.
-- **Game matchup** — one game, both teams side by side: travel, rest,
-  difficulty and availability.
-- **Players & availability** — player load and minutes, plus injury
-  listings from official reports. Facts only, no risk score.
-- **Schedule density** — season calendar, rolling density index, full
-  schedule table and outcomes by density profile.
-- **League compare** — density counts, heatmap, flight routes and player
-  loads across all 30 teams.
-- **Factors & settings** — every weight in the Game Index can be changed,
-  with presets, and the rolling window set from 1 to 31 games (7 by
-  default). Tables can be searched and sorted by clicking a column heading.
-  Links are shareable: team, season and view travel in the URL.
+- **Team** — how hard the schedule is and when it is worst: the next game,
+  the next seven, season totals against the league, and the season as a
+  trend line, a calendar or a table. Densest nights, rest and results, and
+  a comparison with last season sit underneath.
+- **Game** — who has the tougher night and why: both teams' density,
+  travel, rest and strength side by side, the reasons for the difficulty
+  score, a map of how each team got there, who is out, and the box score
+  once the game has been played.
+- **Players** — who is available and who is carrying more than usual:
+  players out on the newest official report, minutes and load game by
+  game, and the whole roster as a heatmap. Facts only, no risk score and
+  no prediction about who will miss a game.
+- **League** — where a team stands against everyone else: schedule
+  density with a strip for every team, rest patterns, travel with a map,
+  and player loads across all 30 teams.
+
+The **Weights** button opens a panel over any screen. It shows what a hard
+game looks like under the current weights, three presets (Default,
+Travel-heavy, Rest-heavy), four quick sliders, the rolling-average length,
+and every one of the 25 settings if you want to fine-tune them. A
+**Glossary** explains the terms in plain words.
+
+Links are shareable: screen, team, season, tab, date, player, weights and
+more travel in the address, and the browser's Back and Forward buttons
+work. Links from the older six-view version still open the matching
+screen.
 
 ## How the numbers work
 
-**Density profile.** Each game is labelled from the team's own game dates:
-`B2B` when the team played the day before (0 rest days), `3IN4` when it is
-the team's third game within a four-day span, `3IN4-B2B` when both apply,
-and otherwise `1`, `2` or `3+` for the rest days before the game. A season
-opener counts as `3+`.
+**Density.** Each game is labelled from the team's own game dates:
+back-to-back when the team played the day before, 3 in 4 when it is the
+third game within a four-day span, both when both apply, and otherwise
+the rest days before the game. A season opener counts as three or more
+rest days. Six factors are added together for every team-game: where the
+game is played, the density label, days since the last game, whether the
+team travelled, time zones crossed, and direction of travel. Each factor
+takes its weight from the Weights panel.
 
-**Game Index.** Six factors are added together for every team-game: game
-location, density profile, days since the last game, whether the team
-travelled, time zones crossed, and direction of travel. Each factor takes
-its weight from the sliders. The totals are then rescaled from 0 to 100
-across all team-games in the selected season, so the index is relative to
-that season and those weights — changing a slider rescales every game.
-The Moving Index is a plain rolling average of the last *n* games; the
-first games of a season, before a full window exists, show 0.
+The totals are rescaled from 0 to 100 across all team-games in the season
+under the default weights, and that scale stays fixed when the weights
+change. So a harder set of weights really does move a team's number up,
+instead of the rescaling quietly cancelling it out. The seven-game
+density is a plain rolling average of the last seven games (the length
+can be changed in the Weights panel); before a full window exists there
+is no line, rather than a line at zero.
 
-**Player Load.** For each player-game, minutes are multiplied by a rest
-factor (5 for 0 rest days, down to 1 for 5 or more), then rescaled 0 to
-100. The page states the set of games the rescaling covers; opening
-Player Loads under All Teams loads every team, which makes it the full
-season.
+**Difficulty.** A game's difficulty starts at 50 and adds or subtracts
+for rest, travel, altitude, home court, opponent strength and recent
+form. With who is out counted, each player out on the newest report moves
+it a little further. Only players listed Out, Doubtful or Questionable on
+the newest official report count as out now; older listings are shown
+separately and do not change the score.
+
+**Player load.** For each player-game, minutes are multiplied by a rest
+factor (5 for no rest days, down to 1 for five or more), then rescaled
+0 to 100 across the set of games the page states. The week against usual
+compares minutes in the last seven days with a usual week. It is
+exposure, not risk.
 
 ## Data
 
-Schedule and player game logs come from
-[airball_api](https://airball-api.onrender.com) (`/v1/schedule` and
-`/v1/players/game-logs`). The API can take a while to wake up after being
-idle, so the page shows a loader while it waits, and shows the error if a
+Schedule, player game logs and injury listings come from
+[airball_api](https://airball-api.onrender.com). The API can take a while
+to wake up after being idle, so the page shows a loading frame and then a
+note while it waits, and shows the error with a Try again button if a
 request fails. There is no built-in sample data.
 
-Two parts of the original app are not wired up yet, and the page says so
-where they would appear: shot charts (there is no shot-chart endpoint
-yet) and exact video-highlight links (the video button links to a search
-for the game's highlights instead).
+Team logos and player pictures come from the NBA's image servers, with
+letters in their place if an image does not load.
 
 ## Tests
 
@@ -67,8 +87,11 @@ for the game's highlights instead).
 node --test tests/*.test.js
 ```
 
-The tests cover the density profile, the Game Index factors, the moving
-average, and Player Load.
+The tests cover the density labels, the density and difficulty sums, the
+rolling average, player load, who counts as out, the verdict sentences on
+each screen, the Weights examples, old-link handling, and Denver's
+2026-27 figures against a frozen copy of the schedule from 24 December
+2026 (`tests/fixture-2026-12-24.json`).
 
 ## The rest of the suite
 

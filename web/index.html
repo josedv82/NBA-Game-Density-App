@@ -5,103 +5,62 @@
 <meta name="color-scheme" content="light">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NBA Schedule Density</title>
-<link rel="stylesheet" href="style.css?v=20261224p">
+<meta name="description" content="How hard each NBA schedule is: rest, back-to-backs, travel, time zones and who is available.">
+<link rel="stylesheet" href="fonts.css?v=20261224r">
+<link rel="stylesheet" href="style.css?v=20261224r">
 </head>
 <body>
-<div id="loader" role="status" aria-live="polite">
-  <div class="loader-box">
-    <div class="loader-title">Loading...</div>
-    <div class="progress"><div id="loader-bar"></div></div>
-    <p id="loader-status">Contacting airball_api…</p>
-    <p id="loader-note" class="muted"></p>
-    <button id="loader-retry" class="btn hidden" type="button">Retry</button>
-  </div>
-</div>
-
 <header id="topbar">
-  <button id="sidebar-toggle" class="icon-btn" type="button" aria-label="Toggle sidebar">☰</button>
-  <div class="brand"><span class="hexlogo" aria-hidden="true">⬢</span> NBA Schedule Density<small>Schedule · travel · rest · availability</small></div>
-  <nav class="header-links">
-    <a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a>
-    <a href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener" title="Link to app repository.">Code</a>
-    <button id="about-btn" type="button" title="Click to know more about this app.">About</button>
-    <button id="controlbar-toggle" type="button" aria-label="Toggle factor sliders" title="Density factors and settings">Factors</button>
-  </nav>
+  <div class="topbar-inner">
+    <a class="brand" href="?view=team" data-nav="team">Schedule Density</a>
+    <nav class="tabs" aria-label="Screens">
+      <button type="button" data-nav="team">Team</button>
+      <button type="button" data-nav="game">Game</button>
+      <button type="button" data-nav="players">Players</button>
+      <button type="button" data-nav="league">League</button>
+    </nav>
+    <div class="header-controls">
+      <label class="sr-only" for="team-filter">Team</label>
+      <select id="team-filter" aria-label="Team"></select>
+      <label class="sr-only" for="season-filter">Season</label>
+      <select id="season-filter" aria-label="Season"></select>
+      <button type="button" id="watching-btn" class="head-btn" aria-haspopup="true" aria-expanded="false">Watching 0</button>
+      <button type="button" id="weights-btn" class="head-btn">Weights: default</button>
+      <button type="button" id="more-btn" class="head-btn" aria-haspopup="true" aria-expanded="false">More</button>
+    </div>
+  </div>
+  <div id="header-panel" class="header-panel hidden"></div>
 </header>
 
-<div id="layout">
-  <aside id="sidebar">
-    <label class="side-label" for="season-filter">Select Season:</label>
-    <select id="season-filter"></select>
-
-    <label class="side-label" for="team-filter">Select Team</label>
-    <select id="team-filter"></select>
-    <nav id="main-nav" aria-label="Main">
-      <button type="button" data-view="overview" class="active"><strong>Overview</strong><span>Answer first, then season shape</span></button>
-      <button type="button" data-view="matchup"><strong>Game matchup</strong><span>One game, both teams</span></button>
-      <button type="button" data-view="players"><strong>Players &amp; availability</strong><span>Load, minutes, injury listings</span></button>
-      <button type="button" data-view="schedule"><strong>Schedule density</strong><span>Calendar, rolling index, table</span></button>
-      <button type="button" data-view="league"><strong>League compare</strong><span>All 30 teams, routes, player loads</span></button>
-      <button type="button" data-view="settings"><strong>Factors &amp; settings</strong><span>Weights, presets, glossary</span></button>
+<main id="content">
+  <div id="screen" aria-live="off"></div>
+  <footer id="footer">
+    <span>Created by Jose Fernandez. Schedule, travel and injury data from airball.</span>
+    <nav aria-label="Footer">
+      <button type="button" data-more="glossary">Glossary</button>
+      <button type="button" data-more="about">About</button>
+      <a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a>
+      <a href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener">Code</a>
     </nav>
-    <div id="daily-games"></div>
-    <details class="promo-box"><summary>Watchlist</summary><div id="watchlist"></div></details>
-  </aside>
+  </footer>
+</main>
 
-  <main id="content">
-    <div id="error-banner" class="hidden" role="alert"></div><div id="skeleton" aria-hidden="true"><div class="sk sk-title"></div><div class="sk sk-tabs"></div><div class="sk sk-body"></div><div class="sk sk-body"></div><div class="sk sk-body"></div></div>
+<nav id="bottom-tabs" aria-label="Screens">
+  <button type="button" data-nav="team">Team</button>
+  <button type="button" data-nav="game">Game</button>
+  <button type="button" data-nav="players">Players</button>
+  <button type="button" data-nav="league">League</button>
+</nav>
 
-    <div id="verdict" class="verdict hidden" aria-live="polite"></div>
-    <section id="view-overview" class="view">
-      <div class="view-head"><h2>Overview</h2><p>How hard is this team's schedule, and where does the pressure sit?</p></div>
-      <div id="overview-body"></div>
-    </section>
-    <section id="view-matchup" class="view hidden">
-      <div class="view-head"><h2>Game matchup</h2><p>Pick a date. Both teams, travel, rest, difficulty and availability side by side.</p></div>
-      <div id="tab-gamecard" class="tabpane"></div>
-    </section>
-    <section id="view-players" class="view hidden">
-      <div class="view-head"><h2>Players &amp; availability</h2><p>Minutes, load and who is listed unavailable. Facts only, no risk score.</p></div>
-      <div id="tab-playerload" class="tabpane"></div>
-    </section>
-    <section id="view-schedule" class="view hidden">
-      <div class="view-head"><h2>Schedule density</h2><p>Calendar first, then rolling density, last season, every game, and outcomes.</p></div>
-      <div id="tab-rollingdensity" class="tabpane"></div>
-      <div id="tab-scheduletable" class="tabpane"></div>
-      <div id="tab-outcome" class="tabpane"></div>
-    </section>
-    <section id="view-league" class="view hidden">
-      <div class="view-head"><h2>League compare</h2><p>Rest patterns, rolling density, travel routes and player load across all 30 teams.</p></div>
-      <div id="tab-densitycounts" class="tabpane"></div>
-      <div id="tab-heatmap" class="tabpane"></div>
-      <div id="tab-flightroutes" class="tabpane"></div>
-      <div id="tab-playerloads" class="tabpane"></div>
-    </section>
-    <section id="view-settings" class="view hidden">
-      <div class="view-head"><h2>Factors &amp; settings</h2><p>What the density index counts, and how much each factor weighs. Changes apply everywhere straight away.</p></div>
-      <div class="section-head"><span>Weights</span><h3>What counts, and how much</h3><p class="muted">Pick a factor group, move a slider, every page updates.</p></div><div class="box"><div class="cb-tabs" role="tablist" id="cb-tabs"></div><div id="cb-body"></div></div>
-      <details class="box" id="glossary"></details>
-      <details class="box"><summary>About this app</summary><p class="muted">Schedule, travel, rest and injury data come from airball and airball_api, the same engine behind the Road Trip Report and the schedule model.</p>
-      <p><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> · <a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> · <a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a></p></details>
-    </section>
-
-    <footer id="footer">
-      <span>© 2022. Created by Jose Fernandez
-        <a href="https://x.com/the_hidden_game" target="_blank" rel="noopener" aria-label="X">X</a></span>
-      <span><span class="hexlogo" aria-hidden="true">⬢</span> NBA Game Density APP</span>
-    </footer>
-  </main>
-
-</div>
-
+<div id="weights-root"></div>
 <div id="modal-backdrop" class="hidden">
-  <div id="modal" role="dialog" aria-modal="true">
+  <div id="modal" role="dialog" aria-modal="true" aria-label="Dialog">
     <button id="modal-close" type="button" aria-label="Close">×</button>
     <div id="modal-content"></div>
   </div>
 </div>
 <div id="toast" class="hidden" role="status"></div>
 
-<script src="app.js?v=20261224p"></script>
+<script src="app.js?v=20261224r"></script>
 </body>
 </html>

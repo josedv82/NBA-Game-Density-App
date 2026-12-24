@@ -230,9 +230,52 @@ function calendarWeeks(rows) {
   return weeks;
 }
 
+/* Load analysis (factual exposure, no risk probability). */
+function loadMetrics(logs, teamRowsList) {
+  var byDate={}; (teamRowsList||[]).forEach(function(r){byDate[r.game_date_local]=r;});
+  var played=logs.filter(function(l){return +l.minutes>0;});
+  var mins=played.reduce(function(a,l){return a+(+l.minutes||0);},0);
+  var wIndex=0,wMins=0,altMins=0,altGames=0,highAltMins=0;
+  played.forEach(function(l){ var r=byDate[l.game_date]; if(!r) return;
+    if(r.index!=null){wIndex+=(+l.minutes)*r.index; wMins+=+l.minutes;}
+    if(r.venue_elevation_m!=null){altMins+=(+l.minutes)*(+r.venue_elevation_m);
+      if(+r.venue_elevation_m>=1500){altGames++; highAltMins+=+l.minutes;}} });
+  var last=played.length?played[played.length-1]._ms:null;
+  function minsBetween(a,b){return played.filter(function(l){return l._ms>a&&l._ms<=b;})
+    .reduce(function(s,l){return s+(+l.minutes||0);},0);}
+  var acute=last?minsBetween(last-7*86400000,last):0;
+  var chronicWeekly=last?minsBetween(last-35*86400000,last-7*86400000)/4:0;
+  return {minutes:Math.round(mins),
+    minutesWeightedIndex:wMins?Math.round(10*wIndex/wMins)/10:null,
+    acute7:Math.round(acute), chronicWeekly:Math.round(chronicWeekly),
+    acuteChronic:chronicWeekly>0?Math.round(100*acute/chronicWeekly)/100:null,
+    altitudeWeightedM:wMins?Math.round(altMins/Math.max(1,played.reduce(function(a,l){var r=byDate[l.game_date];return a+(r&&r.venue_elevation_m!=null?+l.minutes:0);},0))):null,
+    highAltitudeGames:altGames, highAltitudeMinutes:Math.round(highAltMins)};
+}
+function travelDirection(rows){
+  var east={games:0,km:0},west={games:0,km:0},net=0,late=0,sleepN=0;
+  rows.forEach(function(r){ var sh=+r.tz_offset_change_hours||0; net+=sh;
+    var km=+r.travel_distance_km||0;
+    if(sh>0){east.games++;east.km+=km;} else if(sh<0){west.games++;west.km+=km;}
+    if(r.tipoff_utc){ var t=new Date(r.tipoff_utc);
+      if(!isNaN(t)){ var localHour=(t.getUTCHours()+t.getUTCMinutes()/60+(+r.venue_lon||0)/15+24)%24;
+        var sleep=(localHour+3.5)%24; sleepN++;
+        if(sleep>=2&&sleep<6) late++; } } });
+  return {eastGames:east.games,eastKm:Math.round(east.km),westGames:west.games,
+    westKm:Math.round(west.km),netShift:Math.round(net*10)/10,
+    lateSleepGames:late,sleepGames:sleepN};
+}
+function returnRamp(logs, returnMs){
+  var after=logs.filter(function(l){return l._ms>=returnMs&&l._ms<returnMs+14*86400000&&+l.minutes>0;});
+  var before=logs.filter(function(l){return l._ms<returnMs&&+l.minutes>0;});
+  function mpg(list){return list.length?Math.round(10*list.reduce(function(a,l){return a+(+l.minutes||0);},0)/list.length)/10:null;}
+  return {games14:after.length, minutes14:Math.round(after.reduce(function(a,l){return a+(+l.minutes||0);},0)),
+    mpg14:mpg(after), baselineMpg:mpg(before)};
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks };
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp };
 }
 
 /* ---------- browser app ---------- */
@@ -1290,6 +1333,35 @@ function renderPlayerLoad() {
     $("lastn").addEventListener("change", function (e) {
       state.lastN = Math.max(1, +e.target.value || 82); renderPlayerLoad();
     });
+
+    var lm=loadMetrics(mine, teamRows()), td=travelDirection(teamRows());
+    var loadBox=document.createElement("div"); loadBox.className="box";
+    loadBox.innerHTML="<h3>Load analysis — "+esc(me.player)+"</h3>"+
+     "<div class='table-wrap'><table class='data compare'><tbody>"+
+     "<tr><th>Minutes-weighted density index</th><td>"+fmt(lm.minutesWeightedIndex,1)+"</td></tr>"+
+     "<tr><th>Acute minutes (last 7 days)</th><td>"+lm.acute7+"</td></tr>"+
+     "<tr><th>Chronic weekly minutes (prior 28 days / 4)</th><td>"+lm.chronicWeekly+"</td></tr>"+
+     "<tr><th>Acute:chronic ratio (factual)</th><td>"+fmt(lm.acuteChronic,2)+"</td></tr>"+
+     "<tr><th>Altitude exposure</th><td>"+lm.highAltitudeGames+" games ≥1,500 m · "+lm.highAltitudeMinutes+" min · weighted "+fmt(lm.altitudeWeightedM)+" m</td></tr>"+
+     "<tr><th>Team travel direction</th><td>East "+td.eastGames+" legs / "+td.eastKm+" km · West "+td.westGames+" legs / "+td.westKm+" km · net shift "+td.netShift+"h</td></tr>"+
+     "<tr><th>Sleep opportunity estimate</th><td>"+td.lateSleepGames+" of "+td.sleepGames+" team games with earliest sleep 02:00–06:00 local (tip-off + 3.5h, longitude-estimated local time)</td></tr>"+
+     "<tr><th>Return-from-injury ramp</th><td id='return-ramp'>Checking injury listings…</td></tr>"+
+     "</tbody></table></div><p class='muted'>Exposure facts only. No injury-risk probability, no readiness verdict.</p>";
+    el.appendChild(loadBox);
+    (function(){ var from=state.season+"-10-01";
+      fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days=240")
+      .then(function(p){ var inj=(p.data||p).injuries||{}; var ev=inj.events||inj.spells||[];
+        var mineEv=ev.filter(function(e){return String(e.player||"").toLowerCase()===String(me.player).toLowerCase();});
+        var cell=$("return-ramp"); if(!cell) return;
+        if(!mineEv.length){ cell.textContent="No injury listing for this player this season."; return; }
+        var lastEv=mineEv[mineEv.length-1];
+        var ret=parseDate(lastEv.last_seen||lastEv.LastSeen||lastEv.date);
+        if(!ret){ cell.textContent="Listed, return date not reported."; return; }
+        var rr=returnRamp(mine,ret);
+        cell.textContent="Last listed "+(lastEv.last_seen||lastEv.date)+" · next 14 days: "+rr.games14+" games, "+
+          rr.minutes14+" min, "+fmt(rr.mpg14,1)+" min/game vs baseline "+fmt(rr.baselineMpg,1);
+      }).catch(function(){ var cell=$("return-ramp"); if(cell)cell.textContent="Injury listings unavailable."; });
+    })();
     drawLoadTrend(mine);
   }).catch(function (e) {
     el.innerHTML = infoBtn("playerload", "About Player Load") +

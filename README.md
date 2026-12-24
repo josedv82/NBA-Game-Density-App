@@ -58,9 +58,9 @@ Tests, no dependencies:
 cd web && node --test tests/*.test.js
 ```
 
-The R files in the repo root are the original version this app grew
-from. They are kept for history, are not the live app, and are not
-maintained.
+The original R/Shiny version this app grew from, and the early Excel
+prototypes, have been removed from the repo. They remain in the git
+history.
 
 ## Part of the suite
 

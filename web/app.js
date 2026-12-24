@@ -661,7 +661,7 @@ function mapOldAddress(view, tab) {
   if (view === "matchup") return { view:"game", tab:null, panel:null };
   if (view === "players") return { view:"players", tab:null, panel:null };
   if (view === "league") return { view:"league",
-    tab:["schedule","rest","travel","loads"].indexOf(tab) >= 0 ? tab : "schedule",
+    tab:["schedule","rest","travel","loads","model"].indexOf(tab) >= 0 ? tab : "schedule",
     panel:null };
   if (view === "settings") return { view:"team", tab:"trend", panel:"weights" };
   if (["team","game","players","league"].indexOf(view) >= 0)
@@ -760,6 +760,206 @@ function weightsSentence(scores) {
   return "With these weights, a home back-to-back scores " + homeB2B +
     " and a routine road game scores " + road + ". " + tail;
 }
+/* ---------- Stretch: 3 to 31 days of one team's schedule (pure, tested) ---------- */
+function addDays(iso, n) {
+  return new Date(parseDate(iso) + n * 86400000).toISOString().slice(0, 10);
+}
+/* The season a date belongs to: August onwards is the new season. */
+function seasonForDate(iso) {
+  var y = +String(iso).slice(0, 4), m = +String(iso).slice(5, 7);
+  return m >= 8 ? y : y - 1;
+}
+function distanceKm(lat1, lon1, lat2, lon2) {
+  var rad = Math.PI / 180;
+  var a = Math.pow(Math.sin((lat2 - lat1) * rad / 2), 2) +
+    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) *
+    Math.pow(Math.sin((lon2 - lon1) * rad / 2), 2);
+  return 6371 * 2 * Math.asin(Math.sqrt(a));
+}
+/* Away from base: more than 80 km from the home arena. Lakers at
+   Clippers or Nets at Knicks is an away game but not a trip. */
+function awayFromBase(r) {
+  if (r.homeLat != null && r.homeLon != null && r.venue_lat != null && r.venue_lon != null)
+    return distanceKm(+r.homeLat, +r.homeLon, +r.venue_lat, +r.venue_lon) > 80;
+  return !r.is_home;
+}
+function stretchRows(rows, from, days) {
+  var a = parseDate(from), b = a + (days - 1) * 86400000;
+  return rows.filter(function (r) { return r._ms >= a && r._ms <= b; });
+}
+/* One team, one window. A trip with no listed distance is counted in
+   travelMissing, never silently treated as 0 km. */
+function stretchSummary(rows, from, days) {
+  var w = stretchRows(rows, from, days);
+  function n(f) { return w.filter(f).length; }
+  function known(v) { return v != null && isFinite(+v); }
+  return {
+    from: from, to: addDays(from, days - 1), days: days,
+    games: w.length,
+    home: n(function (r) { return r.is_home; }),
+    away: n(function (r) { return !r.is_home; }),
+    daysOff: days - w.length,
+    travelKm: Math.round(w.reduce(function (s, r) {
+      return s + (known(r.travel_distance_km) ? +r.travel_distance_km : 0); }, 0)),
+    travelMissing: n(function (r) { return !known(r.travel_distance_km) && !r.isOpener; }),
+    b2b: n(function (r) { return r.profile === "B2B" || r.profile === "3IN4-B2B"; }),
+    lessRest: n(function (r) {
+      return r.restDays != null && r.oppRestDays != null && r.restDays < r.oppRestDays; }),
+    avgIndex: w.length ? Math.round(10 * w.reduce(function (s, r) {
+      return s + r.index; }, 0) / w.length) / 10 : null
+  };
+}
+/* The same dates for all 30 teams. Rank 1 is the most (hardest);
+   ties share the better rank. */
+function stretchLeague(byTeam, tri, from, days) {
+  var all = {};
+  Object.keys(byTeam).forEach(function (t) {
+    all[t] = stretchSummary(byTeam[t], from, days); });
+  var out = {};
+  ["games", "travelKm", "b2b", "avgIndex", "lessRest"].forEach(function (k) {
+    var vals = Object.keys(all).map(function (t) { return all[t][k]; })
+      .filter(function (v) { return v != null; }).sort(function (a, b) { return a - b; });
+    var mine = all[tri] ? all[tri][k] : null, mid = vals.length / 2;
+    out[k] = { value: mine, of: vals.length, lo: vals[0], hi: vals[vals.length - 1],
+      median: vals.length % 2 ? vals[Math.floor(mid)] : (vals[mid - 1] + vals[mid]) / 2,
+      tied: vals.filter(function (v) { return v === mine; }).length > 1,
+      rank: mine == null ? null
+        : 1 + vals.filter(function (v) { return v > mine; }).length };
+  });
+  return out;
+}
+/* Earliest realistic sleep, moved from the Road Trip Report unchanged:
+   2.5 h game + 1 h afterwards; if the next game is more than 50 km
+   away they fly straight after, at 750 km/h plus 0.75 h on the ground,
+   and the time is shown in the next city's time zone. */
+var SLEEP = { game: 2.5, after: 1, kmh: 750, ground: 0.75, minKm: 50 };
+function sleepEstimate(g, next) {
+  if (!g || !g.tipoff_utc || isNaN(new Date(g.tipoff_utc))) return null;
+  var km = next && next.travel_distance_km != null ? +next.travel_distance_km : 0;
+  var flies = km > SLEEP.minKm;
+  var hours = SLEEP.game + SLEEP.after + (flies ? km / SLEEP.kmh + SLEEP.ground : 0);
+  var at = new Date(new Date(g.tipoff_utc).getTime() + hours * 3600000);
+  var tz = flies ? next.venue_tz : g.venue_tz;
+  if (!tz) return null;
+  var time = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit",
+    minute: "2-digit", hourCycle: "h23" }).format(at);
+  var hour = +time.slice(0, 2);
+  return { time: time, city: cleanPlace(flies ? next.venue_city : g.venue_city),
+    flies: flies, late: hour >= 2 && hour < 6,
+    /* An afternoon game says nothing about sleep: only 22:00 onwards is shown. */
+    night: hour >= 22 || hour < 12,
+    /* minutes after noon, so 01:00 sorts later than 23:00 */
+    minutes: ((hour + 12) % 24) * 60 + (+time.slice(3, 5)) };
+}
+/* Pinch points: one entry per game, every reason listed. `rows` is
+   the team's whole season so the next leg and earlier games are known. */
+function pinchPoints(rows, from, days) {
+  var a = parseDate(from), b = a + (days - 1) * 86400000, out = [];
+  rows.forEach(function (r, i) {
+    if (r._ms < a || r._ms > b) return;
+    var why = [];
+    function add(type, value) { why.push({ type: type, value: value }); }
+    if (r.restDays != null && r.oppRestDays != null && r.oppRestDays - r.restDays >= 2)
+      add("less_rest", r.oppRestDays - r.restDays);
+    if (r.profile === "B2B" || r.profile === "3IN4-B2B") add("b2b", 1);
+    if (r.profile === "3IN4" || r.profile === "3IN4-B2B") add("three_in_four", 3);
+    if (rows.filter(function (x) {
+      return x._ms <= r._ms && x._ms >= r._ms - 5 * 86400000; }).length >= 4)
+      add("four_in_six", 4);
+    if (awayFromBase(r) && +r.venue_elevation_m >= 1500)
+      add("altitude", Math.round(+r.venue_elevation_m));
+    if (+r.tz_offset_change_hours >= 2) add("east", +r.tz_offset_change_hours);
+    if (+r.travel_distance_km >= 2500) add("long_trip", Math.round(+r.travel_distance_km));
+    var s = sleepEstimate(r, rows[i + 1]);
+    if (s && s.late) add("late_sleep", s.time + (s.city ? " in " + s.city : ""));
+    if (why.length) out.push({ row: r, why: why });
+  });
+  return out;
+}
+/* The next run of two or more games away from base, today onwards. */
+function nextRoadTrip(rows, todayMs) {
+  var run = [];
+  for (var i = 0; i <= rows.length; i++) {
+    var r = rows[i];
+    if (r && r._ms < todayMs) continue;
+    if (r && awayFromBase(r)) { run.push(r); continue; }
+    if (run.length >= 2) {
+      var first = run[0], last = run[run.length - 1];
+      return { from: first.game_date_local, to: last.game_date_local,
+        days: Math.min(31, Math.max(3, dayDiff(last._ms, first._ms) + 1)),
+        games: run.length, back: r || null };
+    }
+    run = [];
+  }
+  return null;
+}
+/* "Seven games in 14 days, three at home and four away. A middling..." */
+function stretchVerdict(x) {
+  var words = ["No","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","Ten"];
+  function w(n) { return words[n] || String(n); }
+  if (!x.games) return "No games in these " + x.days + " days.";
+  var head = w(x.games) + (x.games === 1 ? " game in " : " games in ") + x.days + " days, " +
+    (x.home && x.away ? w(x.home).toLowerCase() + " at home and " + w(x.away).toLowerCase() + " away."
+      : x.home ? "all at home." : "all away.");
+  if (x.rank == null) return head;
+  return head + (x.rank <= 10
+    ? " The " + (x.rank === 1 ? "" : ordinal(x.rank) + " ") + "hardest stretch in the league on density."
+    : x.rank <= 20 ? " A middling stretch on density, " + ordinal(x.rank) + " of 30."
+    : " One of the easier stretches on density, " + ordinal(x.rank) + " of 30.");
+}
+
+/* The game list in three groups: the next game, the ones after it in
+   date order, and played games with the newest first. */
+function gameGroups(rows, next) {
+  var out = { next: [], later: [], played: [] };
+  rows.forEach(function (r) {
+    if (next && r === next) out.next.push(r);
+    else if (r.score_for == null && next && r._ms > next._ms) out.later.push(r);
+    else out.played.push(r);
+  });
+  out.played.reverse();
+  return out;
+}
+
+/* ---------- Win chance: reads the file the model publishes (pure, tested) ---------- */
+function indexPredictions(file) {
+  var byId = {}, byDate = {};
+  ((file && file.games) || []).forEach(function (p) {
+    if (p.id) byId[p.id] = p;
+    byDate[p.d + "|" + p.h + "|" + p.a] = p;
+  });
+  return { byId: byId, byDate: byDate, made: file && file.made,
+    factors: (file && file.factors) || [] };
+}
+function predictionFor(index, r) {
+  if (!index || !r) return null;
+  var home = r.is_home ? r.team : r.opponent, away = r.is_home ? r.opponent : r.team;
+  return index.byId[r.game_id] || index.byDate[r.game_date_local + "|" + home + "|" + away] || null;
+}
+/* Only played games and the team's next game have a win chance. After
+   the next game, form, strength and injuries will all have changed. */
+function winAllowed(r, next) {
+  return r.score_for != null || !next || r._ms <= next._ms;
+}
+function winPct(p, isHome) { /* whole percent, never 0 or 100 */
+  var home = Math.max(1, Math.min(99, Math.round(100 * p.p)));
+  return isHome ? home : 100 - home;
+}
+function factorValue(v, isFlag) {
+  if (v == null) return "not listed";
+  if (isFlag) return v ? "yes" : "no";
+  var a = Math.abs(v);
+  return String(+(+v).toFixed(a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3));
+}
+/* The arrows, exactly as in the prediction app: SHAP values for a home
+   win, highest at the top, lowest at the bottom. x is [factor, value, SHAP]. */
+function forceRows(factors, p) {
+  return p.x.map(function (x) {
+    var f = factors[x[0]];
+    return { name: f[0], meaning: f[1], value: factorValue(x[1], f[2]), shap: x[2] };
+  }).sort(function (a, b) { return b.shap - a.shap; });
+}
+
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags,
@@ -773,7 +973,10 @@ if (typeof module !== "undefined" && module.exports) {
     teamVerdict, gameVerdict, playersVerdict, leagueVerdict,
     mapOldAddress, presetWeights, QUICK_GROUPS, applyQuickSliders,
     quickGroupForKey, inverseQuickWeight, compareHarder,
-    EXAMPLE_GAMES, exampleScores, weightsSentence };
+    EXAMPLE_GAMES, exampleScores, weightsSentence,
+    addDays, seasonForDate, awayFromBase, stretchRows, stretchSummary, stretchLeague,
+    sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
+    indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups };
 }
 
 /* ---------- browser app: four screens (handoff sections 4-10) ---------- */
@@ -854,6 +1057,8 @@ var now = new Date();
 var latestSeason = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
 var state = {
   season: latestSeason, team: "DEN", date: null, view: "team",
+  scope: "season", from: null, days: 14,
+  predictions: null, winStatus: "none",
   tabTeam: "trend", tabLeague: "schedule", month: null, panel: null,
   weights: Object.assign({}, DEFAULT_WEIGHTS), rolling: 7,
   preset: "Default", quick: { rest:1, travel:1, zones:1, homeAway:1 },
@@ -893,10 +1098,18 @@ function readAddress() {
     state.team = q.get("team").toUpperCase();
   var mapped = mapOldAddress(q.get("view"), q.get("tab"));
   state.view = mapped.view;
+  /* Stretch. Old Road Trip Report links (?team=&from=&days=) have no
+     view, so a from date on its own also opens it. */
+  var from = parseDate(q.get("from")) != null ? q.get("from").slice(0, 10) : null;
+  state.scope = q.get("scope") === "stretch" || (from && !q.get("view")) ? "stretch" : "season";
+  state.from = from;
+  state.days = Math.min(31, Math.max(3, Math.round(+q.get("days")) || 14));
+  if (from && !q.get("season")) state.season = seasonForDate(from);
   if (state.view === "team")
     state.tabTeam = ["trend","calendar","table"].indexOf(mapped.tab) >= 0 ? mapped.tab : "trend";
+  if (!WIN_LIVE && mapped.tab === "model") mapped.tab = "schedule";
   if (state.view === "league")
-    state.tabLeague = ["schedule","rest","travel","loads"].indexOf(mapped.tab) >= 0 ? mapped.tab : "schedule";
+    state.tabLeague = ["schedule","rest","travel","loads","model"].indexOf(mapped.tab) >= 0 ? mapped.tab : "schedule";
   state.panel = q.get("panel") === "weights" ? "weights" : mapped.panel;
   state.month = /^\d{4}-\d{2}$/.test(q.get("month") || "") ? q.get("month") : null;
   state.date = q.get("date") || null;
@@ -936,8 +1149,14 @@ function syncURL(push) {
   var p = new URLSearchParams();
   p.set("view", state.view); p.set("team", state.team); p.set("season", state.season);
   if (state.view === "team") {
-    p.set("tab", state.tabTeam);
-    if (state.month) p.set("month", state.month);
+    if (state.scope === "stretch") {
+      p.set("scope", "stretch");
+      if (state.from) p.set("from", state.from);
+      p.set("days", state.days);
+    } else {
+      p.set("tab", state.tabTeam);
+      if (state.month) p.set("month", state.month);
+    }
   }
   if (state.view === "league") p.set("tab", state.tabLeague);
   if (state.view === "game" && state.date) p.set("date", state.date);
@@ -1044,6 +1263,7 @@ function leagueRanks() {
 function loadSeason() {
   var season = state.season, seq = ++seasonSeq;
   state.loading = true; state.loadError = null;
+  loadPredictions();
   renderScreen();
   var url = API_BASE + "/v1/schedule?season=" + season;
   return fetchJSON(url).then(function (payload) {
@@ -1334,6 +1554,11 @@ var GLOSSARY = [
   ["3 in 4","The third game within a four-day span. A game can be both 3 in 4 and a back-to-back."],
   ["Two or more days less rest","Games where the opponent had at least two more rest days than this team."],
   ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
+  ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule. Changing Weights does not change it."],
+  ["SHAP contribution","How far one factor pushed this prediction. In the arrows on Game, right helps the home team and left helps the away team; longer means it mattered more. It shows what the model leaned on, not proof that the factor caused the result."],
+  ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
+  ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
+  ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
   ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update."],
   ["Player load","Minutes combined with how little rest the player had, on a fixed 0 to 100 scale. Exposure, not risk."],
   ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
@@ -1352,7 +1577,7 @@ function openGlossary(term) {
   function draw() {
     var q = ($("glossary-search").value || "").toLowerCase();
     var rows = GLOSSARY.filter(function (g) {
-      return !q || (g[0] + " " + g[1]).toLowerCase().indexOf(q) >= 0; });
+      return (WIN_LIVE || !/^(Win chance|SHAP)/.test(g[0])) && (!q || (g[0] + " " + g[1]).toLowerCase().indexOf(q) >= 0); });
     $("glossary-list").innerHTML = rows.length ? rows.map(function (g) {
       return '<div class="gloss-row' + (term && g[0] === term ? " gloss-hit" : "") +
         '"><dt>' + esc(g[0]) + "</dt><dd>" + esc(g[1]) + "</dd></div>";
@@ -1370,15 +1595,16 @@ function openAbout() {
     "<p>NBA Schedule Density looks at how hard each team's schedule is: rest days, " +
     "back-to-backs, three games in four days, travel, time-zone changes, and how those " +
     "stack up against the opponent. Player load and injury listings sit alongside, as " +
-    "facts. There is no injury-risk score and no win probability.</p>" +
+    "facts. " + (WIN_LIVE ? "Win chance comes from a separate model, explained under League, " +
+    "Model. There is no injury-risk score.</p>"
+      : "There is no injury-risk score and no win probability.</p>") +
     "<p>Schedule, travel and injury data come from airball and airball_api, the same " +
-    "engine behind the Road Trip Report. Density profiles come from each team's own " +
+    "engine behind the original Road Trip Report. Density profiles come from each team's own " +
     "game dates; a season opener counts as 3+ rest days. The NBA Cup final and " +
     "play-in games are left out of the 82-game totals and rankings, but rest, " +
     "travel and density count them, because the teams still played them.</p>" +
     '<p><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> · ' +
     '<a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> · ' +
-    '<a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a> · ' +
     '<a href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a></p>',
     "About");
 }
@@ -1493,7 +1719,6 @@ function openMore() {
     watchlist.length + "</button></div>" +
     '<button type="button" class="more-item" data-more="glossary">Glossary</button>' +
     '<button type="button" class="more-item" data-more="about">About</button>' +
-    '<a class="more-item" href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a>' +
     '<a class="more-item" href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener">Code on GitHub</a>' +
     '<a class="more-item" href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a>';
   p.classList.remove("hidden");
@@ -1532,7 +1757,7 @@ function toggleWatch(tri) {
   if (state.view === "game") renderScreen();
 }
 function changeSeason(y) {
-  state.season = y; state.date = null; state.player = null; state.month = null;
+  state.season = y; state.date = null; state.from = null; state.player = null; state.month = null;
   syncURL(true); loadSeason();
 }
 function changeTeam(tri) {
@@ -1713,6 +1938,436 @@ function segHtml(name, options, current) {
         esc(o[0]) + '" class="' + (o[0] === current ? "active" : "") +
         '" aria-pressed="' + (o[0] === current) + '">' + esc(o[1]) + "</button>";
     }).join("") + "</div>";
+}
+
+/* ----- Stretch view (inside Team) ----- */
+function stretchDefaultFrom(rows) {
+  var t = todayIso(), first = rows[0].game_date_local,
+      last = rows[rows.length - 1].game_date_local;
+  return t < first || t > last ? first : t;
+}
+function setStretch(from, days) {
+  if (from) state.from = from;
+  if (days) state.days = Math.min(31, Math.max(3, days));
+  syncURL(true); renderScreen();
+}
+function pinchText(x, r) {
+  var opp = shortName(r.opponent), v = x.value;
+  return { less_rest: v + " fewer rest days than " + opp,
+    b2b: "Back-to-back", three_in_four: "Third game in four days",
+    four_in_six: "Fourth game in six days", altitude: "Played at " + fmtInt(v) + " m",
+    east: v + " time zones east", long_trip: fmtInt(v) + " km trip in",
+    late_sleep: "Earliest sleep about " + v }[x.type];
+}
+/* The prediction for this row, or null when none should be shown. */
+function winFor(r) {
+  return winAllowed(r, nextGame(teamRows(r.team), Date.now()))
+    ? predictionFor(state.predictions, r) : null;
+}
+function winLabel(r) { /* "Win chance 57%" or null */
+  var p = winFor(r);
+  return p ? "Win chance " + winPct(p, r.is_home) + "%" : null;
+}
+function favouriteText(r) { /* r is the home row */
+  var home = winPct(winFor(r), true);
+  return home === 50 ? "Even, 50% each"
+    : esc(shortName(home > 50 ? r.team : r.opponent)) + " " + Math.max(home, 100 - home) + "% to win";
+}
+function stretchDaysHtml(rows, from, days, pinched) {
+  var byDate = {};
+  rows.forEach(function (r, i) { byDate[r.game_date_local] = { r: r, next: rows[i + 1] }; });
+  var h = '<div class="days">';
+  for (var i = 0; i < days; i++) {
+    var iso = addDays(from, i), hit = byDate[iso];
+    var today = iso === todayIso() ? " day-today" : "";
+    if (!hit) {
+      h += '<div class="day day-off' + today + '"><small>' + fmtDate(iso) +
+        "</small><span>Day off</span></div>";
+      continue;
+    }
+    var r = hit.r, s = sleepEstimate(r, hit.next), win = winLabel(r);
+    var km = r.travel_distance_km;
+    h += '<button type="button" class="day day-game' + today + '" data-open-game="' + iso +
+      '" style="background:' + tileColor(r.index) + '"><small>' + fmtDate(iso) +
+      (pinched[iso] ? '<i class="pinch-dot" title="Pinch point"></i><span class="sr-only">, pinch point</span>' : "") +
+      "</small><span>" + (r.is_home ? "vs " : "at ") + esc(shortName(r.opponent)) + "</span>" +
+      "<strong>" + r.index + "</strong>" +
+      "<small>" + (r.restDays == null ? "Opener"
+        : r.restDays + " rest, they have " + (r.oppRestDays == null ? "?" : r.oppRestDays)) + "</small>" +
+      "<small>" + (km == null ? "Travel not listed" : +km ? fmtInt(km) + " km in" : "No travel") + "</small>" +
+      (s && s.night ? "<small" + (s.late ? ' class="late"' : "") + ">Sleep from " + s.time + "</small>" : "") +
+      (win ? "<small>" + win + "</small>" : "") +
+      (cupLabel(r) ? "<small>" + esc(cupLabel(r)) + "</small>" : "") + "</button>";
+  }
+  return h + "</div>";
+}
+function stretchTotalsHtml(sum, league) {
+  function km(v) { return fmtInt(v) + " km"; }
+  var defs = [
+    ["Games", "games", String(sum.games), sum.home + " home, " + sum.away + " away", fmt],
+    ["Travel", "travelKm", km(sum.travelKm), sum.travelMissing
+      ? sum.travelMissing + (sum.travelMissing === 1 ? " trip" : " trips") + " not listed, so the real total is higher" : "", km],
+    ["Back-to-backs", "b2b", String(sum.b2b), "", fmt],
+    ["Average density", "avgIndex", fmt(sum.avgIndex, 1), "",
+      function (v) { return fmt(v, 1); }],
+    ["Games with less rest", "lessRest", String(sum.lessRest), "", fmt]
+  ];
+  return '<div class="totals">' + defs.map(function (d) {
+    var x = league[d[1]], span = x.hi - x.lo;
+    function at(v) { return span > 0 ? 100 * (v - x.lo) / span : 50; }
+    return '<div class="total"><span class="total-label">' + d[0] + "</span>" +
+      '<strong class="total-figure">' + d[2] + "</strong>" +
+      '<span class="scale" role="img" aria-label="' + esc(d[0] + " " + d[2] + ", league " +
+        d[4](x.lo) + " to " + d[4](x.hi)) + '"><i class="scale-line"></i>' +
+      '<i class="scale-median" style="left:' + at(x.median) + '%"></i>' +
+      (x.value == null ? "" : '<i class="scale-dot" style="left:' + at(x.value) + '%"></i>') + "</span>" +
+      "<small>" + (x.rank ? (x.tied ? "Joint " : "") + ordinal(x.rank) + " of " + x.of + ". " : "") +
+      "League " + d[4](x.lo) + " to " + d[4](x.hi) + "." +
+      (d[3] ? " " + esc(d[3].charAt(0).toUpperCase() + d[3].slice(1)) + "." : "") +
+      "</small></div>";
+  }).join("") + "</div>";
+}
+function stretchRouteHtml(rows, from, days) {
+  var win = stretchRows(rows, from, days);
+  if (!win.length) return '<p class="muted">No games to map.</p>';
+  var routes = [], points = [], stops = [];
+  win.forEach(function (r) {
+    if (r.prevLat != null && r.venue_lat != null &&
+        normCity(r.prevCity) !== normCity(r.venue_city))
+      routes.push({ from: [+r.prevLat, +r.prevLon], to: [+r.venue_lat, +r.venue_lon],
+        cls: "map-route-blue" });
+    var last = stops[stops.length - 1];
+    if (last && last.city === venueLabel(r)) last.rows.push(r);
+    else stops.push({ city: venueLabel(r), rows: [r] });
+    if (r.venue_lat != null) points.push([+r.venue_lat, +r.venue_lon, 4]);
+  });
+  var labels = stops.map(function (s, i) {
+    var r = s.rows[0];
+    return { lat: r.venue_lat == null ? null : +r.venue_lat, lon: +r.venue_lon,
+      text: (i + 1) + " " + s.city };
+  });
+  var after = rows[rows.indexOf(win[win.length - 1]) + 1];
+  return mapSvg(routes, points, labels, 340, "Route for these dates") +
+    '<ol class="stops">' + stops.map(function (s) {
+      var km = s.rows[0].travel_distance_km;
+      return "<li><strong>" + esc(s.city) + "</strong><span>" + s.rows.map(function (r) {
+        return fmtDate(r.game_date_local).replace(/^\w+ /, "") + " " + esc(r.opponent);
+      }).join(", ") + "</span><small>" + (km == null ? "Not listed" : +km ? fmtInt(km) + " km" : "none") +
+      "</small></li>";
+    }).join("") + "</ol>" +
+    (after && +after.travel_distance_km > SLEEP.minKm
+      ? '<p class="note">Next after this: ' + fmtInt(after.travel_distance_km) + " km to " +
+        esc(venueLabel(after)) + " for " + esc(shortName(after.opponent)) + " on " +
+        fmtDate(after.game_date_local) + ".</p>" : "");
+}
+function stretchHtml(rows) {
+  var from = state.from, days = state.days, byTeam = state.computed.byTeam;
+  var sum = stretchSummary(rows, from, days);
+  var pinch = pinchPoints(rows, from, days), pinched = {};
+  pinch.forEach(function (p) { pinched[p.row.game_date_local] = 1; });
+  var trip = nextRoadTrip(rows, parseDate(todayIso()));
+  var onTrip = trip && trip.from === from && trip.days === days;
+
+  var h = '<div class="stretch-tools"><label>From <input type="date" id="stretch-from" value="' +
+    from + '" min="' + rows[0].game_date_local + '" max="' +
+    rows[rows.length - 1].game_date_local + '"></label>' +
+    segHtml("stretch-days", [["7","7 days"],["14","14"],["21","21"],["31","31"]], String(days)) +
+    (trip ? '<button type="button" class="btn ' + (onTrip ? "" : "btn-ghost") + '" id="stretch-trip"' +
+      (onTrip ? ' aria-pressed="true"' : "") + ">Next road trip</button>" : "") +
+    '<span class="stretch-move"><button type="button" class="btn btn-ghost" id="stretch-back">‹ Earlier</button>' +
+    '<button type="button" class="btn btn-ghost" id="stretch-on">Later ›</button></span></div>';
+
+  h += '<section class="card"><div class="block-head"><h3>Day by day, ' +
+    fmtDate(from).replace(/^\w+ /, "") + " to " + fmtDate(sum.to).replace(/^\w+ /, "") + "</h3>" +
+    '<p class="chart-key"><span><i class="pinch-dot"></i>Pinch point</span>' +
+    "<span>Colour is density, red is harder</span></p></div>" +
+    stretchDaysHtml(rows, from, days, pinched) + "</section>";
+
+  h += '<section class="card"><h3>Against the league, same dates</h3>' +
+    stretchTotalsHtml(sum, stretchLeague(byTeam, state.team, from, days)) + "</section>";
+
+  h += '<div class="stretch-two"><section class="card"><h3>Pinch points ' +
+    infoBtn("Pinch point", "pinch points") + "</h3>" +
+    (pinch.length ? '<ul class="pinch-list">' + pinch.map(function (p) {
+      return '<li><button type="button" data-open-game="' + p.row.game_date_local + '"><strong>' +
+        fmtDate(p.row.game_date_local) + ", " + (p.row.is_home ? "vs " : "at ") +
+        esc(shortName(p.row.opponent)) + "</strong><span>" +
+        p.why.map(function (x) { return esc(pinchText(x, p.row)); }).join(". ") +
+        ".</span></button></li>";
+    }).join("") + "</ul>" : '<p class="muted">None in these ' + days + " days.</p>") +
+    '</section><section class="card"><h3>The route</h3>' +
+    stretchRouteHtml(rows, from, days) + "</section></div>";
+
+  function around(title, start, current) {
+    var s = stretchSummary(rows, start, days);
+    var body = "<span>" + title + "</span><strong>" + fmtInt(s.travelKm) + " km</strong><small>" +
+      s.games + (s.games === 1 ? " game, " : " games, ") + s.b2b +
+      (s.b2b === 1 ? " back-to-back" : " back-to-backs") + ", density " + fmt(s.avgIndex, 1) +
+      "</small><small>" + fmtDate(s.from).replace(/^\w+ /, "") + " to " +
+      fmtDate(s.to).replace(/^\w+ /, "") + "</small>";
+    return current ? '<div class="around around-now">' + body + "</div>"
+      : '<button type="button" class="around" data-stretch-from="' + start + '">' + body + "</button>";
+  }
+  h += '<section class="card"><h3>Before and after</h3><div class="arounds">' +
+    around(days + " days before", addDays(from, -days)) + around("These " + days + " days", from, true) +
+    around(days + " days after", addDays(from, days)) + "</div></section>";
+  return h + '<p class="note stretch-note">Travel is the straight line between arenas. “Sleep from” is ' +
+    "an estimate: a 2.5 hour game, one hour afterwards, then a flight straight to the next city, " +
+    "in the time of the city where they sleep. It is left out when it is before 22:00.</p>";
+}
+function bindStretch(el) {
+  $("stretch-from").addEventListener("change", function () {
+    if (parseDate(this.value) != null) setStretch(this.value); });
+  if ($("stretch-trip")) $("stretch-trip").addEventListener("click", function () {
+    var t = nextRoadTrip(teamRows(), parseDate(todayIso()));
+    if (t) setStretch(t.from, t.days); });
+  $("stretch-back").addEventListener("click", function () {
+    setStretch(addDays(state.from, -state.days)); });
+  $("stretch-on").addEventListener("click", function () {
+    setStretch(addDays(state.from, state.days)); });
+  el.querySelectorAll("[data-stretch-from]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      setStretch(b.getAttribute("data-stretch-from")); window.scrollTo(0, 0); });
+  });
+}
+
+/* ----- Game picker: one line until it is clicked, then a floating
+   panel over the page with two tabs, Coming up and Played ----- */
+function gameName(r) {
+  return fmtDate(r.game_date_local) + ", " + (r.is_home ? "vs " : "at ") + esc(shortName(r.opponent));
+}
+function gamePickerHtml(g) {
+  return '<div class="pick"><button type="button" class="pick-open" id="game-pick" ' +
+    'aria-haspopup="dialog" aria-expanded="false" aria-label="Choose a game, now ' + gameName(g) + '">' +
+    "<span>" + gameName(g) + "</span></button>" +
+    '<div class="pick-menu hidden" id="game-menu" role="dialog" aria-label="Choose a game"></div></div>';
+}
+function gameMenuHtml(rows, tab) {
+  var groups = gameGroups(rows, nextGame(rows, Date.now()));
+  var coming = groups.next.concat(groups.later);
+  function tabHtml(name, label, n) {
+    return '<button type="button" data-pick-tab="' + name + '" class="' + (tab === name ? "active" : "") +
+      '" aria-pressed="' + (tab === name) + '"' + (n ? "" : " disabled") + ">" + label + " " + n + "</button>";
+  }
+  return '<div class="seg pick-tabs">' + tabHtml("coming", "Coming up", coming.length) +
+    tabHtml("played", "Played", groups.played.length) + '</div><div class="pick-list">' +
+    (tab === "coming" ? coming : groups.played).map(function (r) {
+      var won = r.score_for == null ? null : +r.score_for > +r.score_against;
+      return '<button type="button" data-pick="' + r.game_date_local + '"' +
+        (r.game_date_local === state.date ? ' class="active" aria-current="true"' : "") + "><span>" +
+        fmtDate(r.game_date_local) + "</span><span>" + (r.is_home ? "vs " : "at ") +
+        esc(shortName(r.opponent)) + (cupLabel(r) ? " <small>" + cupLabel(r) + "</small>" : "") + "</span>" +
+        (won != null ? '<b class="' + (won ? "pick-won" : "pick-lost") + '">' + (won ? "W " : "L ") +
+            r.score_for + "-" + r.score_against + "</b>"
+          : tab === "played" ? "<small>Result pending</small>"
+          : r === groups.next[0] ? '<b class="pick-next">Next game</b>'
+          : '<small>Density ' + r.index + "</small>") + "</button>";
+    }).join("") + "</div>";
+}
+function bindGamePicker(rows, g) {
+  var open = $("game-pick"), menu = $("game-menu");
+  function draw(tab) {
+    menu.innerHTML = gameMenuHtml(rows, tab);
+    menu.querySelectorAll("[data-pick-tab]").forEach(function (b) {
+      b.addEventListener("click", function (e) {
+        e.stopPropagation(); draw(b.getAttribute("data-pick-tab"));
+        menu.querySelector("[data-pick-tab].active").focus(); });
+    });
+    menu.querySelectorAll("[data-pick]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        state.date = b.getAttribute("data-pick"); state.whyTeam = null; state.boxTeam = null;
+        syncURL(true); renderScreen(); $("game-pick").focus(); });
+    });
+    /* Bring the chosen game into view inside the panel only. */
+    var list = menu.querySelector(".pick-list"), on = menu.querySelector(".pick-list .active");
+    if (on) list.scrollTop = on.offsetTop - list.clientHeight / 2;
+  }
+  function close(focus) {
+    menu.classList.add("hidden"); open.setAttribute("aria-expanded", "false");
+    document.removeEventListener("click", outside);
+    if (focus) open.focus();
+  }
+  function outside(e) {
+    if (!menu.isConnected || !(menu.contains(e.target) || open.contains(e.target))) close(false);
+  }
+  open.addEventListener("click", function () {
+    if (!menu.classList.contains("hidden")) return close(true);
+    var next = nextGame(rows, Date.now());
+    draw(next && g._ms >= next._ms && g.score_for == null ? "coming" : "played");
+    menu.classList.remove("hidden"); open.setAttribute("aria-expanded", "true");
+    var list = menu.querySelector(".pick-list"), on = menu.querySelector(".pick-list .active");
+    if (on) { list.scrollTop = on.offsetTop - list.clientHeight / 2; on.focus({ preventScroll: true }); }
+    document.addEventListener("click", outside);
+  });
+  menu.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") { e.stopPropagation(); close(true); }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    var all = [].slice.call(menu.querySelectorAll("[data-pick]"));
+    var to = all[all.indexOf(document.activeElement) + (e.key === "ArrowDown" ? 1 : -1)];
+    if (to) to.focus();
+  });
+}
+function gameTagHtml(g) {
+  var next = nextGame(teamRows(), Date.now());
+  var tag = g.score_for != null ? ["played", resultLabel(g)]
+    : next && next.game_date_local === g.game_date_local ? ["next", "Next game"]
+    : next && g._ms > next._ms ? ["later", "Coming up"] : ["played", "Result pending"];
+  return '<span class="game-tag game-' + tag[0] + '">' + esc(tag[1]) + "</span>";
+}
+
+/* ----- Win chance ----- */
+/* Leave false for release 1. Set true for release 2, once the files at
+   WIN_BASE are live and updating. False hides every trace of it. */
+var WIN_LIVE = false;
+/* A static file on this same site, so it never waits for the data
+   server and a failure never blocks the schedule. */
+var WIN_BASE = "https://josedv82.github.io/NBA_Schedule_XGBoost_Classifier/app/";
+var WIN_FIRST_SEASON = 2025;
+function loadPredictions() {
+  var season = state.season;
+  state.predictions = null; state.winStatus = "none";
+  if (!WIN_LIVE || season < WIN_FIRST_SEASON) return;
+  state.winStatus = "loading";
+  var hour = new Date().toISOString().slice(0, 13); /* a fresh copy each hour */
+  fetchJSON(WIN_BASE + "win-chance-" + season + ".json?h=" + hour, 15000).then(function (file) {
+    if (season !== state.season) return;
+    state.predictions = indexPredictions(file); state.winStatus = "ready";
+    if (state.computed && state.view !== "players") renderScreen();
+  }).catch(function () {
+    if (season !== state.season) return;
+    state.winStatus = "failed";
+    if (state.computed && state.view === "game") renderScreen();
+  });
+}
+function madeLabel(iso) {
+  var d = new Date(iso);
+  return new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short",
+    hour: "2-digit", minute: "2-digit" }).format(d);
+}
+function winCardHtml(g, o) {
+  var head = '<div class="block-head"><h3>Win chance ' + infoBtn("Win chance", "win chance") + "</h3>" +
+    '<button type="button" class="link-btn" id="model-link">How good is it?</button></div>';
+  var p = predictionFor(state.predictions, g);
+  var played = g.score_for != null && g.score_against != null;
+  if (state.winStatus === "none")
+    return head + '<p class="muted">Win chance starts with 2025-26. Earlier seasons were used to teach the model.</p>';
+  if (state.winStatus === "loading") return head + '<p class="muted">Loading…</p>';
+  if (state.winStatus === "failed")
+    return head + '<p class="muted">Win chance could not be loaded. Everything else on this page still works.</p>' +
+      '<button type="button" class="btn btn-ghost" id="win-retry">Try again</button>';
+  var next = nextGame(teamRows(), Date.now());
+  if (!winAllowed(g, next))
+    return head + '<p class="muted">Win chance is only for the next game. ' + esc(shortName(g.team)) +
+      (g._ms > next._ms ? " play " + esc(shortName(next.opponent)) + " first, on " +
+        fmtDate(next.game_date_local) : "") + ".</p>";
+  if (!p) return head + '<p class="muted">' + (played ? "There is no win chance for this game."
+    : "Win chance arrives with the next update, within a few hours.") + "</p>";
+
+  var mine = winPct(p, g.is_home), made = madeLabel(state.predictions.made);
+  var home = g.is_home ? g : o, away = g.is_home ? o : g;
+  var picked = mine === 50 ? "The model had it even. "
+    : "The model picked " + shortName(mine > 50 ? g.team : g.opponent) + ". ";
+  var note = played
+    ? picked + (p.r ? "" : "It did not have the injury report. ") + shortName(+g.score_for > +g.score_against
+        ? g.team : g.opponent) + " won."
+    : Date.now() - new Date(state.predictions.made) > 36 * 3600000
+    ? "This has not updated since " + made + ", so treat it with care."
+    : p.r ? "Uses the injury report. Updated " + made + "."
+    : "Updated " + made + ". The injury report is not in yet, so it assumes a usual number of " +
+      "players out on both sides.";
+  return head + '<div class="win-bar" role="img" aria-label="' + esc(shortName(g.team) + " " + mine +
+      "%, " + shortName(g.opponent) + " " + (100 - mine) + "%") + '">' +
+    '<span class="win-mine" style="width:' + mine + '%"></span></div>' +
+    '<div class="win-ends"><span><strong>' + mine + "%</strong>" + esc(shortName(g.team)) +
+    "</span><span>" + esc(shortName(g.opponent)) + "<strong>" + (100 - mine) + "%</strong></span></div>" +
+    '<p class="note">' + esc(note) + "</p>" +
+    forceHtml(p, home, away, g.team);
+}
+/* The force plot. Right always helps the home team, left the away team.
+   Colours are the ones used on the rest of this screen: blue for the
+   chosen team, red for the opponent. */
+function forceHtml(p, home, away, chosen) {
+  var rows = forceRows(state.predictions.factors, p);
+  var max = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.shap); }).concat([0.0001]));
+  var side = { up: home.team === chosen ? "force-blue" : "force-red",
+               down: away.team === chosen ? "force-blue" : "force-red" };
+  var H = esc(shortName(home.team)), A = esc(shortName(away.team));
+  return '<h4 class="force-title">What moved this prediction</h4>' +
+    '<p class="note">Highest push towards ' + H + " at the top, highest push towards " + A +
+    " at the bottom. A longer arrow mattered more to the model. Select one to see what it means.</p>" +
+    '<div class="force">' + rows.map(function (r) {
+      var up = r.shap >= 0;
+      var tip = r.name + " = " + r.value + ". SHAP " + (up ? "+" : "") + r.shap.toFixed(3) +
+        ", a push towards " + shortName(up ? home.team : away.team) + ". " + r.meaning;
+      return '<button type="button" class="force-row" data-tip="' + esc(tip) + '" aria-label="' + esc(tip) +
+        '"><span class="force-name">' + esc(r.name) + " = " + esc(r.value) + "</span>" +
+        '<span class="force-track"><i class="force-arrow ' + (up ? "force-up " + side.up
+          : "force-down " + side.down) + '" style="width:' +
+        (50 * Math.abs(r.shap) / max).toFixed(1) + '%"></i></span></button>';
+    }).join("") +
+    '<div class="force-axis"><span></span><span class="force-ticks">' +
+    [-max, -max / 2, 0, max / 2, max].map(function (t) { return "<i>" + t.toFixed(2) + "</i>"; }).join("") +
+    '</span><span></span><span class="force-ends"><b>← ' + A + " win</b><b>" + H + " win →</b></span>" +
+    '<span></span><span class="force-caption">SHAP contribution</span></div></div>' +
+    '<p class="force-tip" id="force-tip" aria-live="polite">Select an arrow to see what it means.</p>';
+}
+function bindForce(el) {
+  el.querySelectorAll(".force-row").forEach(function (b) {
+    function show() { $("force-tip").textContent = b.getAttribute("data-tip"); }
+    b.addEventListener("mouseenter", show);
+    b.addEventListener("focus", show);
+    b.addEventListener("click", show);
+  });
+}
+
+/* ----- League, Model tab ----- */
+function modelHtml() {
+  return '<div id="model-body"><p class="muted">Loading…</p></div>';
+}
+function loadModelCard() {
+  var seq = renderSeq;
+  fetchJSON(WIN_BASE + "model-card.json", 15000).then(function (c) {
+    if (seq !== renderSeq || !$("model-body")) return;
+    var L = c.last_season, N = c.this_season;
+    function pct(v) { return fmt(100 * v) + "%"; }
+    var h = '<section class="card"><div class="totals model-totals">' +
+      [["Picked the winner, " + L.label, pct(L.right), "Of " + fmtInt(L.games) + " games it had never seen"],
+       ["Always picking the home team", pct(L.home), "The simplest rule to beat"],
+       ["Picked the winner so far, " + N.label, pct(N.right), "Of " + fmtInt(N.games) +
+         " games. Home teams won " + pct(N.home)]]
+      .map(function (d) { return '<div class="total"><span class="total-label">' + d[0] +
+        '</span><strong class="total-figure">' + d[1] + "</strong><small>" + d[2] + "</small></div>"; })
+      .join("") + "</div></section>";
+    h += '<div class="stretch-two"><section class="card"><h3>When it says 65%, is it 65%?</h3>' +
+      '<p class="note">' + L.label + ", games grouped by the home team's win chance.</p>" +
+      '<div class="cal-row cal-headrow"><span>Model said</span><span></span><span>Home won</span></div>' +
+      c.calibration.map(function (b) {
+        return '<div class="cal-row"><span>' + pct(b.said) + "<small>" + b.games + " games</small></span>" +
+          '<span class="cal-track"><i class="cal-said" style="left:' + 100 * b.said + '%"></i>' +
+          '<i class="cal-was" style="left:' + 100 * b.was + '%"></i></span><strong>' + pct(b.was) + "</strong></div>";
+      }).join("") + '<p class="chart-key"><span><i class="cal-key-said"></i>Model said</span>' +
+      '<span><i class="cal-key-was"></i>What happened</span></p></section>';
+    h += '<section class="card"><h3>What the model learns from</h3>' +
+      '<p class="note">How well each version separates winners from losers. 50 is a coin flip, 100 is perfect.</p>' +
+      c.versions.map(function (v) {
+        return '<div class="ver-row"><span>' + esc(v.name) + '</span><span class="factor-track"><i class="bar-easy" style="width:' +
+          Math.max(1, (100 * v.auc - 50) * 2) + '%"></i></span><strong>' + fmt(100 * v.auc) + "</strong></div>";
+      }).join("") + '<p class="model-point">On its own, the schedule is close to a coin flip. ' +
+      "It matters for how tired a team is, but it rarely decides who wins.</p></section></div>";
+    h += '<section class="card"><h3>How it works</h3><p>The model has studied every game from ' +
+      esc(c.train) + ". For each new game it looks at team strength, who is listed out and the schedule, and gives " +
+      "a win chance for each team's next game only. It updates three times a day. It does not know about trades until results show them, or about " +
+      "rested players until they are listed. Weights do not change it.</p>" +
+      '<p class="note">Updated ' + madeLabel(c.made) + '. <a href="https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier" ' +
+      'target="_blank" rel="noopener">Code and method</a></p></section>';
+    $("model-body").innerHTML = h;
+  }).catch(function () {
+    if (seq !== renderSeq || !$("model-body")) return;
+    $("model-body").innerHTML = '<section class="card"><p>The model page could not be loaded.</p>' +
+      '<button type="button" class="btn" id="model-retry">Try again</button></section>';
+    $("model-retry").addEventListener("click", renderScreen);
+  });
 }
 
 /* ----- Team screen ----- */
@@ -2116,13 +2771,37 @@ function renderTeam(el) {
     densest = rows.slice().sort(function (a, b) { return b.index - a.index; }).slice(0, 5);
   var months = teamMonths(rows);
 
+  var stretch = state.scope === "stretch";
+  if (stretch) {
+    if (!state.from) { state.from = stretchDefaultFrom(rows); syncURL(); }
+    var part = stretchSummary(rows, state.from, state.days);
+    verdict = stretchVerdict({ games: part.games, days: part.days, home: part.home, away: part.away,
+      rank: stretchLeague(state.computed.byTeam, state.team, state.from, state.days).avgIndex.rank });
+  }
   var h = '<div class="title-row">' + logoHtml(state.team, "badge-lg") +
     '<div class="title-main"><h1>' + esc(TEAM_NAME[state.team]) + "</h1>" +
     '<p class="verdict">' + esc(verdict) + "</p>" +
     '<p class="title-sub">Won ' + mine.wins + ", lost " + mine.losses + ". Elo " + elo +
     ". Season density " + fmt(mine.avgIndex, 1) + ", " + ordinal(myRank) + " of 30.</p></div>" +
     '<div class="title-actions"><button type="button" class="btn btn-ghost" id="copy-link">Copy link</button>' +
-    '<button type="button" class="btn btn-ghost" id="export-chart">Export chart</button></div></div>';
+    (stretch ? '<button type="button" class="btn btn-ghost" id="print-stretch">Print or save PDF</button>'
+      : '<button type="button" class="btn btn-ghost" id="export-chart">Export chart</button>') +
+    "</div></div>" + '<div class="scope-row">' +
+    segHtml("scope", [["season","Season"],["stretch","Next stretch"]], state.scope) + "</div>";
+  if (stretch) {
+    el.innerHTML = h + stretchHtml(rows);
+    bindCommon(el); bindStretch(el);
+    $("copy-link").addEventListener("click", function () { copyLink(this); });
+    $("print-stretch").addEventListener("click", function () { window.print(); });
+    el.querySelectorAll("[data-seg]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var value = b.getAttribute("data-value");
+        if (b.getAttribute("data-seg") === "scope") { state.scope = value; syncURL(true); renderScreen(); }
+        else setStretch(null, +value);
+      });
+    });
+    return;
+  }
 
   /* next game + next seven */
   h += '<div class="next-row">';
@@ -2145,8 +2824,11 @@ function renderTeam(el) {
       esc(venueLabel(next)) + ". " + esc(restLabel(next)) +
       (cupLabel(next) ? ". " + esc(cupLabel(next)) : "") + ".</p>" +
       '<div class="next-figures"><span><strong>' + next.index + "</strong><small>density</small></span>" +
-      "<span><strong>" + next.difficulty + "</strong><small>difficulty, " +
-      esc(next.difficultyBand.toLowerCase()) + "</small></span></div>" +
+      (winLabel(next)
+        ? "<span><strong>" + winPct(winFor(next), next.is_home) +
+          "%</strong><small>win chance</small></span></div>"
+        : "<span><strong>" + next.difficulty + "</strong><small>difficulty, " +
+          esc(next.difficultyBand.toLowerCase()) + "</small></span></div>") +
       '<div class="next-meta"><span>' +
       (next.travel_distance_km == null ? "Not listed"
         : fmtInt(next.travel_distance_km) + " km") +
@@ -2159,7 +2841,8 @@ function renderTeam(el) {
     h += '<div class="next-card"><h3>Season finished</h3><p class="next-sub">Won ' +
       mine.wins + ", lost " + mine.losses + ".</p></div>";
   }
-  h += '<section class="card next-seven"><h3>The next seven games</h3>';
+  h += '<section class="card next-seven"><div class="block-head"><h3>The next seven games</h3>' +
+    '<button type="button" class="link-btn" id="open-stretch">See the next 14 days ›</button></div>';
   if (nextSeven.length) {
     var hardestNext = nextSeven.slice().sort(function (a, b) { return b.index - a.index; })[0];
     h += '<p class="note">' + esc(shortName(hardestNext.opponent)) + " on " +
@@ -2255,13 +2938,18 @@ function renderTeam(el) {
   el.innerHTML = h;
   bindCommon(el);
   $("copy-link").addEventListener("click", function () { copyLink(this); });
+  if ($("open-stretch")) $("open-stretch").addEventListener("click", function () {
+    state.scope = "stretch"; state.from = todayIso(); state.days = 14;
+    syncURL(true); renderScreen(); window.scrollTo(0, 0);
+  });
   $("export-chart").addEventListener("click", function () {
     exportSvgPng(trendSvg(rows, { width: 760 }), state.team + "-density.png");
   });
   el.querySelectorAll("[data-seg]").forEach(function (b) {
     b.addEventListener("click", function () {
       var name = b.getAttribute("data-seg"), value = b.getAttribute("data-value");
-      if (name === "team-tab") { state.tabTeam = value; syncURL(true); renderScreen(); }
+      if (name === "scope") { state.scope = value; syncURL(true); renderScreen(); }
+      else if (name === "team-tab") { state.tabTeam = value; syncURL(true); renderScreen(); }
       else if (name === "rest-view") { state.restView = value; renderScreen(); }
       else if (name === "table-filter") { state.tableFilter = value; renderScreen(); }
     });
@@ -2504,7 +3192,9 @@ function alsoPlayingHtml(g) {
       "<small>" + esc(shortName(r.team)) + " " + esc(restLabel(r).toLowerCase()) + ", " +
       esc(shortName(r.opponent)) + " " +
       esc((r.oppProfile ? PROFILE_LABEL[r.oppProfile] : "—").toLowerCase()) +
-      "</small></button>";
+      "</small>" + (winLabel(r) ? '<small class="also-win">' +
+        favouriteText(r) + "</small>" : "") +
+      "</button>";
   }).join("") + "</div>";
 }
 function whoIsOutHtml() {
@@ -2598,25 +3288,18 @@ function renderGame(el) {
 
   var h = '<div class="picker-row">' +
     '<button type="button" class="btn btn-ghost picker-btn" id="game-prev"' +
-    (prev ? "" : " disabled") + ">‹ Previous" +
+    (prev ? "" : " disabled") + ' aria-label="Previous game">‹ <span class="picker-word">Previous</span>' +
     (prev ? '<span class="picker-detail">: ' + fmtDate(prev.game_date_local) + ", " +
       esc(shortName(prev.opponent)) + "</span>" : "") +
     "</button>" +
-    '<label class="sr-only" for="date-filter">Game</label><select id="date-filter">' +
-    rows.map(function (r) {
-      return '<option value="' + r.game_date_local + '"' +
-        (r.game_date_local === state.date ? " selected" : "") + ">" +
-        fmtDate(r.game_date_local) + ", " + esc(shortName(r.opponent)) +
-        (cupLabel(r) ? " · " + cupLabel(r) : "") +
-        (r.score_for != null ? " · " + resultLabel(r) : "") + "</option>";
-    }).join("") + "</select>" +
+    gamePickerHtml(g) +
     '<button type="button" class="btn btn-ghost picker-btn" id="game-next"' +
-    (next ? "" : " disabled") + ">Next" +
+    (next ? "" : " disabled") + ' aria-label="Next game"><span class="picker-word">Next</span>' +
     (next ? '<span class="picker-detail">: ' + fmtDate(next.game_date_local) + ", " +
       esc(shortName(next.opponent)) + "</span>" : "") +
     " ›</button></div>";
 
-  h += '<div class="title-row"><div class="title-main"><h1>' +
+  h += '<div class="title-row"><div class="title-main">' + gameTagHtml(g) + "<h1>" +
     esc(TEAM_NAME[away.team]) + " at " + esc(TEAM_NAME[home.team]) + "</h1>" +
     '<p class="verdict">' + esc(verdict) + "</p>" +
     '<p class="title-sub">' + esc(tipoffLabel(g)) +
@@ -2671,6 +3354,14 @@ function renderGame(el) {
     { lowerBetter: true,
       displayA: g.restDays == null ? "Opener" : fmt(g.restDays),
       displayB: o.restDays == null ? "Opener" : fmt(o.restDays) });
+  function sleepOf(row) {
+    var list = teamRows(row.team), i = list.indexOf(row);
+    return sleepEstimate(row, list[i + 1]);
+  }
+  var sleepA = sleepOf(g), sleepB = sleepOf(o);
+  if (sleepA && sleepB && (sleepA.night || sleepB.night))
+    h += compareRow("Sleep from, about", sleepA.minutes, sleepB.minutes,
+      { displayA: sleepA.time, displayB: sleepB.time, level: 30 });
   h += compareRow("Games in 7 days", gamesInCount(g.team, 7), gamesInCount(g.opponent, 7));
   h += compareRow("Games in 14 days", gamesInCount(g.team, 14), gamesInCount(g.opponent, 14));
   h += compareRow(state.rolling + "-game density",
@@ -2687,6 +3378,8 @@ function renderGame(el) {
       level: 0.025, better: true });
   h += '<p class="note">In the schedule rows the stronger bar marks the harder side. ' +
     "In the strength rows it marks the better team. Faded bars are level.</p></section>";
+
+  if (WIN_LIVE) h += '<section class="card win-card">' + winCardHtml(g, o) + "</section>";
 
   /* why + map */
   var mine = routesFor(g.team);
@@ -2746,10 +3439,7 @@ function renderGame(el) {
   bindCommon(el);
   $("copy-link").addEventListener("click", function () { copyLink(this); });
   $("watch-btn").addEventListener("click", function () { toggleWatch(state.team); });
-  $("date-filter").addEventListener("change", function (e) {
-    state.date = e.target.value; state.whyTeam = null; state.boxTeam = null;
-    syncURL(true); renderScreen();
-  });
+  bindGamePicker(rows, g);
   if (prev) $("game-prev").addEventListener("click", function () {
     state.date = prev.game_date_local; state.whyTeam = null; state.boxTeam = null;
     syncURL(true); renderScreen();
@@ -2771,6 +3461,11 @@ function renderGame(el) {
       openGame(b.getAttribute("data-also"), g.game_date_local);
     });
   });
+  if ($("model-link")) $("model-link").addEventListener("click", function () {
+    state.tabLeague = "model"; goTo("league", true); });
+  bindForce(el);
+  if ($("win-retry")) $("win-retry").addEventListener("click", function () {
+    loadPredictions(); renderScreen(); });
   loadWhoIsOut(g, o);
   if (played) loadBoxScore(g);
 }
@@ -3212,6 +3907,9 @@ function leagueHead(tab) {
     sentence = shortName(km[0].tri) + " covers " + fmtInt(km[0].km) + " km, " +
       fmt(km[0].km / Math.max(1, km[km.length - 1].km), 1) + " times " +
       shortName(km[km.length - 1].tri) + "'s " + fmtInt(km[km.length - 1].km) + " km.";
+  } else if (tab === "model") {
+    title = "How good is the win chance?";
+    sentence = "What the model gets right, what it misses, and what it learns from.";
   } else {
     title = "Who is carrying the most";
     sentence = "Total player load across the league, from the game logs. " +
@@ -3222,7 +3920,8 @@ function leagueHead(tab) {
 }
 function leagueTabsHtml() {
   var tabs = [["schedule","Schedule"],["rest","Rest patterns"],
-    ["travel","Travel"],["loads","Player loads"]];
+    ["travel","Travel"],["loads","Player loads"]]
+    .concat(WIN_LIVE ? [["model","Model"]] : []);
   var h = '<div class="league-tools"><div class="seg league-seg" role="group" aria-label="League view">' +
     tabs.map(function (t) {
       return '<button type="button" data-league-tab="' + t[0] + '" class="' +
@@ -3607,6 +4306,7 @@ function renderLeague(el) {
   if (state.tabLeague === "schedule") h += leagueScheduleHtml();
   else if (state.tabLeague === "rest") h += leagueRestHtml();
   else if (state.tabLeague === "travel") h += leagueTravelHtml();
+  else if (state.tabLeague === "model") h += modelHtml();
   else h += leagueLoadsHtml();
   el.innerHTML = h;
   bindCommon(el);
@@ -3674,6 +4374,7 @@ function renderLeague(el) {
     });
   });
   if (state.tabLeague === "loads") loadLeagueLoads();
+  if (state.tabLeague === "model") loadModelCard();
 }
 
 /* ----- Weights panel ----- */

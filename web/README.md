@@ -14,11 +14,17 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
 - **Team** — how hard the schedule is and when it is worst: the next game,
   the next seven, season totals against the league, and the season as a
   trend line, a calendar or a table. Densest nights, rest and results, and
-  a comparison with last season sit underneath.
+  a comparison with last season sit underneath. A Season / Next stretch
+  switch under the title swaps the screen for any 3 to 31 days: day by
+  day, the same dates against the other 29 teams, pinch points, the route,
+  and the same length before and after. A Next road trip button finds the
+  next trip by itself, and 14 days print on one A4 page.
 - **Game** — who has the tougher night and why: both teams' density,
   travel, rest and strength side by side, the reasons for the difficulty
   score, a map of how each team got there, who is out, and the box score
-  once the game has been played.
+  once the game has been played. The game picker is one line that opens
+  over the page, with Coming up and Played as separate tabs, and the
+  comparison includes the earliest each team can be asleep.
 - **Players** — who is available and who is carrying more than usual:
   players out on the newest official report, minutes and load game by
   game, and the whole roster as a heatmap. Facts only, no risk score and
@@ -106,7 +112,8 @@ node --test tests/*.test.js
 The tests cover the density labels, the density and difficulty sums, the
 rolling average, player load, who counts as out (including DTD counting
 half), the Cup final staying in rest and density but out of the totals,
-the verdict sentences on
+the Next stretch sums, pinch points, earliest sleep, next road trip and
+game picker groups, the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
 2026 (`tests/fixture-2026-12-24.json`).
@@ -117,7 +124,5 @@ each screen, the Weights examples, old-link handling, and Denver's
   the schedule data.
 - [airball_api](https://github.com/josedv82/airball_api) — the API this
   page reads from.
-- [Road Trip Report](https://josedv82.github.io/road-trip-report/) — a
-  game-by-game look at one team's trip.
 - [NBA Game Density App](https://github.com/josedv82/NBA-Game-Density-App)
   — the original Shiny app this page follows.

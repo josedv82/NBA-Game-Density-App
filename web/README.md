@@ -7,7 +7,7 @@ and how those stack up against the opponent.
 Open `index.html` in a browser, or serve the folder with any static file
 server. There is no build step and no library to install. The two fonts
 (Source Serif 4 for headings, Inter for text) are hosted in this folder,
-in `fonts/`, so the page makes no font requests to anyone else.
+embedded in `fonts.css`, so the page makes no font requests to anyone else.
 
 ## The four screens
 

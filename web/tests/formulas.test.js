@@ -186,3 +186,13 @@ test("Elo/form prior games only, no leakage", () => {
   assert.ok(rows[2].eloBefore<1500); assert.ok(rows[3].eloBefore>1500);
   assert.equal(rows[3].formW,1); assert.equal(rows[3].winPctBefore,1);
 });
+
+const { gameDifficulty } = require("../app.js");
+test("difficulty factors plain +/-", () => {
+  const hard=gameDifficulty({eloDiff:-200,eloBefore:1400,oppEloBefore:1600,formW:2,oppFormW:8,
+    restDays:0,oppRestDays:2,is_home:false,travel_distance_km:3000,profile:"B2B",venue_elevation_m:1609},2);
+  assert.ok(hard.score>65); assert.equal(hard.band,"Very hard");
+  const easy=gameDifficulty({eloDiff:200,eloBefore:1600,oppEloBefore:1400,formW:8,oppFormW:2,
+    restDays:3,oppRestDays:0,is_home:true,travel_distance_km:0,profile:"3+",venue_elevation_m:100},-1);
+  assert.ok(easy.score<35); assert.equal(easy.band,"Easier");
+});

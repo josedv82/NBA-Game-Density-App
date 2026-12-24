@@ -4,7 +4,13 @@ A Shiny app to explore how dense the NBA schedule gets: games in short
 windows, rest, travel and time zones, for a team and its opponents over
 the last five seasons.
 
-Live: https://josedv.shinyapps.io/NBASchedule/
+Live: https://josedv82.github.io/NBA-Game-Density-App/web/
+
+The web app in `web/` is the current version: verdict first, opponent
+side-by-side comparison, players and injury listings, season calendar
+heatmap, historical season compare, and a browser-local watchlist that
+flags upcoming back-to-backs and 2+ day rest deficits. The Shiny app
+below is the original.
 
 ## What it shows
 

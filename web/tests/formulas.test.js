@@ -134,3 +134,20 @@ test("player rest derived from previous appearance when absent", () => {
   assert.equal(logs[1].player_rest_days, 0);
   assert.equal(logs[1].load, 100); // 5 x 30 is the max raw load
 });
+
+const { watchFlags, seasonSummary, calendarWeeks } = require("../app.js");
+test("watchFlags: B2B and rest deficit, future only", () => {
+  const rows=[
+   {_ms:parseDate("2026-01-02"),game_date_local:"2026-01-02",opponent:"BOS",profile:"B2B",restDays:0,oppRestDays:2,index:80},
+   {_ms:parseDate("2026-01-05"),game_date_local:"2026-01-05",opponent:"NYK",profile:"1",restDays:1,oppRestDays:3,index:60},
+   {_ms:parseDate("2026-01-08"),game_date_local:"2026-01-08",opponent:"MIA",profile:"2",restDays:2,oppRestDays:2,index:40}];
+  const f=watchFlags(rows,parseDate("2026-01-03"));
+  assert.equal(f.length,1); assert.equal(f[0].restDiff,-2);
+});
+test("seasonSummary + calendarWeeks", () => {
+  const rows=[{_ms:parseDate("2026-01-05"),game_date_local:"2026-01-05",profile:"B2B",restDays:0,oppRestDays:2,index:80,travel_distance_km:100,outcome:"W"},
+              {_ms:parseDate("2026-01-07"),game_date_local:"2026-01-07",profile:"1",restDays:1,oppRestDays:1,index:40,travel_distance_km:50,outcome:"L"}];
+  const s=seasonSummary(rows); assert.equal(s.avgIndex,60); assert.equal(s.b2b,1); assert.equal(s.travelKm,150);
+  const w=calendarWeeks(rows); assert.equal(w.length,1); assert.equal(w[0][0].game.opponent,undefined);
+  assert.equal(w[0].filter(d=>d.game).length,2);
+});

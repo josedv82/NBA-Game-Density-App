@@ -223,19 +223,99 @@ test("two-point shooting is field goals minus threes", () => {
   assert.deepEqual(twoPoint(10,19,3,7),{made:7,attempted:12});
   assert.equal(twoPoint(null,19,3,7),null);
 });
-test("regular season only drops the Cup final for 83-game teams", () => {
+test("Cup final stays for rest/travel/density, out of the 82 totals", () => {
   const games=[];
   for(let i=0;i<82;i++){ games.push({team:"BOS",opponent:"NYK",season_phase:"regular"});
                          games.push({team:"SAS",opponent:"NYK",season_phase:"regular"}); }
-  games.push({team:"BOS",opponent:"SAS",season_phase:"regular",is_neutral_site:true});
-  games.push({team:"SAS",opponent:"BOS",season_phase:"regular",is_neutral_site:true});
+  games.push({team:"BOS",opponent:"SAS",season_phase:"regular",is_neutral_site:true,
+              game_date_local:"2026-12-11",venue_city:"Indianapolis"});
+  games.push({team:"SAS",opponent:"BOS",season_phase:"regular",is_neutral_site:true,
+              game_date_local:"2026-12-11",venue_city:"Indianapolis"});
   const out=regularSeasonOnly(games);
-  assert.equal(out.filter(g=>g.team==="BOS").length,82);
-  assert.equal(out.filter(g=>g.team==="SAS").length,82);
-  // a neutral-site regular game for 82-game teams stays
-  const intl=[{team:"DEN",opponent:"IND",season_phase:"regular",is_neutral_site:true},
-              {team:"IND",opponent:"DEN",season_phase:"regular",is_neutral_site:true}];
-  assert.equal(regularSeasonOnly(intl).length,2);
+  // kept in the list, marked as not counting towards the 82
+  assert.equal(out.filter(g=>g.team==="BOS").length,83);
+  assert.equal(out.filter(g=>g.team==="BOS"&&g.counts_regular).length,82);
+  const finals=out.filter(g=>g.is_cup_final);
+  assert.equal(finals.length,2);
+  assert.ok(finals.every(g=>g.is_cup_game&&!g.counts_regular));
+  // a neutral-site regular game for 82-game teams still counts
+  const intl=[{team:"DEN",opponent:"IND",season_phase:"regular",is_neutral_site:true,
+               game_date_local:"2026-11-07",venue_city:"Mexico City"},
+              {team:"IND",opponent:"DEN",season_phase:"regular",is_neutral_site:true,
+               game_date_local:"2026-11-07",venue_city:"Mexico City"}];
+  const intlOut=regularSeasonOnly(intl);
+  assert.equal(intlOut.length,2);
+  assert.ok(intlOut.every(g=>g.counts_regular&&!g.is_cup_final));
+});
+
+test("Cup flags from the API win over the heuristic", () => {
+  const { cupLabel, countsRegular } = require("../app.js");
+  const flagged=regularSeasonOnly([
+    {team:"BOS",opponent:"SAS",season_phase:"regular",is_cup_final:true,
+     game_date_local:"2026-12-11",venue_city:"Las Vegas"},
+    {team:"SAS",opponent:"BOS",season_phase:"regular",counts_regular:false,
+     game_date_local:"2026-12-11",venue_city:"Las Vegas"},
+    {team:"BOS",opponent:"NYK",season_phase:"regular",is_cup_game:true,
+     game_date_local:"2026-11-14",venue_city:"Boston"}]);
+  assert.equal(cupLabel(flagged[0]),"Cup final");
+  assert.equal(cupLabel(flagged[1]),"Cup final");
+  assert.equal(cupLabel(flagged[2]),"Cup game");
+  assert.equal(countsRegular(flagged[0]),false);
+  assert.equal(countsRegular(flagged[2]),true); // earlier Cup games count
+});
+
+test("DTD is Questionable and counts half in difficulty", () => {
+  const { statusLabel, availabilityWeight, availabilityTotal } =
+    require("../app.js");
+  assert.equal(statusLabel("DTD"),"Questionable");
+  assert.equal(statusLabel("Day-To-Day"),"Questionable");
+  assert.equal(statusLabel("Questionable"),"Questionable");
+  assert.equal(availabilityWeight("Out"),1);
+  assert.equal(availabilityWeight("Doubtful"),1);
+  assert.equal(availabilityWeight("DTD"),0.5);
+  assert.equal(availabilityWeight("Available"),0);
+  const groups=[{latest:{status:"Out"}},{latest:{status:"DTD"}},
+                {latest:{status:"Questionable"}}];
+  assert.equal(availabilityTotal(groups),2);
+  // shown under Out now, not pushed to Listed recently
+  const split=splitAvailability(
+    [{player:"A",latest:{status:"DTD",last:"2026-12-23"}},
+     {player:"B",latest:{status:"Out",last:"2026-12-23"}}],
+    parseDate("2026-12-24"));
+  assert.deepEqual(split.current.map(g=>g.player),["A","B"]);
+});
+
+test("missing venue city never reads as None or already there", () => {
+  const { cleanPlace, venueLabel } = require("../app.js");
+  assert.equal(cleanPlace("None"),null);
+  assert.equal(cleanPlace(null),null);
+  assert.equal(cleanPlace(""),null);
+  assert.equal(venueLabel({venue_city:"None",venue_name:"Hinkle Fieldhouse",
+    is_neutral_site:true}),"Hinkle Fieldhouse");
+  assert.equal(venueLabel({venue_city:null,is_neutral_site:true}),
+    "a neutral site");
+  assert.equal(venueLabel({venue_city:"Indianapolis"}),"Indianapolis");
+  const out=regularSeasonOnly([{team:"BOS",opponent:"SAS",
+    season_phase:"regular",venue_city:"None",venue_name:"None"}]);
+  assert.equal(out[0].venue_city,null);
+  assert.equal(out[0].venue_name,null);
+  // unknown travel is not zero in the difficulty factors
+  const d=gameDifficulty({eloDiff:0,oppEloBefore:1500,eloBefore:1500,
+    formW:5,oppFormW:5,restDays:1,oppRestDays:1,travel_distance_km:null,
+    profile:"1",venue_elevation_m:0,is_home:false},null);
+  assert.match(d.factors.find(f=>f.label.startsWith("Travel")).label,
+    /not listed/);
+});
+
+test("per-screen document titles", () => {
+  const { documentTitle } = require("../app.js");
+  assert.equal(documentTitle("team",{team:"Boston Celtics"}),
+    "Boston Celtics \u00b7 NBA Schedule Density");
+  assert.equal(documentTitle("players",{team:"Boston Celtics"}),
+    "Boston Celtics players \u00b7 NBA Schedule Density");
+  assert.equal(documentTitle("game",{game:"San Antonio v Boston, Fri 11 Dec, Cup final"}),
+    "San Antonio v Boston, Fri 11 Dec, Cup final \u00b7 NBA Schedule Density");
+  assert.equal(documentTitle("league",{}),"League \u00b7 NBA Schedule Density");
 });
 
 const { teamVerdict, gameVerdict, playersVerdict, leagueVerdict, mapOldAddress,
@@ -366,9 +446,24 @@ test("Denver 2026-27 figures (frozen 24 Dec 2026)", () => {
     .map(p => den.filter(r => r.profile === p).length), [10,11,4,42,10,5]);
   const hi = den.slice().sort((a,b) => b.movIndex - a.movIndex)[0];
   assert.equal(hi.movIndex, 70.9); assert.equal(hi.game_date_local, "2027-04-02");
-  // Boston and San Antonio: 82 after the Cup final is left out
-  assert.equal(comp.byTeam.BOS.length, 82);
-  assert.equal(comp.byTeam.SAS.length, 82);
+  // Boston and San Antonio: the Cup final stays in the list for
+  // rest, travel and density, but the 82-game totals leave it out
+  assert.equal(comp.byTeam.BOS.length, 83);
+  assert.equal(comp.byTeam.SAS.length, 83);
+  assert.equal(seasonSummary(comp.byTeam.BOS).games, 82);
+  assert.equal(seasonSummary(comp.byTeam.SAS).games, 82);
+  assert.equal(seasonSummary(comp.byTeam.BOS).wins, 21); // final win excluded
+  // 13 Dec density counts the final two days earlier: 1 rest day
+  // after Indianapolis, not 4 after Atlanta/Memphis
+  const bos13 = comp.byTeam.BOS.find(r => r.game_date_local === "2026-12-13");
+  const sas13 = comp.byTeam.SAS.find(r => r.game_date_local === "2026-12-13");
+  assert.equal(bos13.index, 52); assert.equal(bos13.restDays, 1);
+  assert.equal(bos13.prevCity, "Indianapolis");
+  assert.equal(sas13.index, 67); assert.equal(sas13.restDays, 1);
+  assert.equal(sas13.prevCity, "Indianapolis");
+  const final = comp.byTeam.BOS.find(r => r.is_cup_final);
+  assert.equal(final.game_date_local, "2026-12-11");
+  assert.equal(final.counts_regular, false);
 });
 test("Denver at home to Minnesota, 28 Dec (frozen fixture)", () => {
   const comp = computeSeason(regularSeasonOnly(fixtureGames), DEFAULT_WEIGHTS, 7);

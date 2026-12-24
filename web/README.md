@@ -49,6 +49,14 @@ game is played, the density label, days since the last game, whether the
 team travelled, time zones crossed, and direction of travel. Each factor
 takes its weight from the Weights panel.
 
+The NBA Cup final is left out of the 82-game totals, rankings, Elo and
+form, but it is a real game, so rest, travel and density count it: the
+game after the final gets one rest day after the final's city, not four
+rest days after the game before it. It is labelled Cup final wherever it
+appears. Earlier Cup games count as regular-season games and are
+labelled Cup game when the data flags them. Season travel keeps the
+kilometres into the final, because that trip really happened.
+
 The totals are rescaled from 0 to 100 across all team-games in the season
 under whichever weights are in force, so changing the weights rescales
 every game and figures are not comparable across settings. The seven-game
@@ -61,7 +69,9 @@ for rest, travel, altitude, home court, opponent strength and recent
 form. With who is out counted, each player out on the newest report moves
 it a little further. Only players listed Out, Doubtful or Questionable on
 the newest official report count as out now; older listings are shown
-separately and do not change the score.
+separately and do not change the score. Day-to-day (DTD) in the feed is
+shown as Questionable under Out now. Out and Doubtful count as a whole
+player in difficulty; Questionable counts as half a player.
 
 **Player load.** For each player-game, minutes are multiplied by a rest
 factor (5 for no rest days, down to 1 for five or more), then rescaled
@@ -79,7 +89,9 @@ note while it waits, and shows the error with a Try again button if a
 request fails. There is no built-in sample data.
 
 Team logos and player pictures come from the NBA's image servers, with
-letters in their place if an image does not load.
+letters in their place if an image does not load. A missing venue city
+is shown as the venue name or a neutral-site label, never as "None",
+and travel that is not listed is shown as not listed, not as zero.
 
 ## Tests
 
@@ -88,7 +100,9 @@ node --test tests/*.test.js
 ```
 
 The tests cover the density labels, the density and difficulty sums, the
-rolling average, player load, who counts as out, the verdict sentences on
+rolling average, player load, who counts as out (including DTD counting
+half), the Cup final staying in rest and density but out of the totals,
+the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
 2026 (`tests/fixture-2026-12-24.json`).

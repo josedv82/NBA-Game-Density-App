@@ -67,11 +67,24 @@ function deriveProfile(sortedDatesMs, i) {
   return "3+";
 }
 
-function normCity(c) { // legacy city labels: Knicks/Nets both "New York"
-  if (!c) return "";
+function cleanPlace(c) { // a missing venue arrives as null, "", "None"...
+  if (c == null) return null;
   c = String(c).trim();
+  return (!c || /^(none|null|undefined|n\/a|[-\u2013\u2014])$/i.test(c)) ? null : c;
+}
+function normCity(c) { // legacy city labels: Knicks/Nets both "New York"
+  c = cleanPlace(c);
+  if (!c) return "";
   if (c === "Brooklyn") return "New York";
   return c;
+}
+/* Where a game is, in words: the city when it is known, else the
+   venue name, else a plain neutral-site / not-listed label. Never
+   "None", and never a guess. */
+function venueLabel(g) {
+  if (!g) return "venue not listed";
+  return cleanPlace(g.venue_city) || cleanPlace(g.venue_name) ||
+    (g.is_neutral_site ? "a neutral site" : "venue not listed");
 }
 
 /* Six additive factors (AUDIT §5.1). Opener: neutral slider values
@@ -86,8 +99,11 @@ function rawIndex(g, prev, profile, w) {
   var elapsed = elapsedDays === null ? w["5day"]
     : elapsedDays <= 1 ? w["1day"] : elapsedDays === 2 ? w["2day"]
     : elapsedDays === 3 ? w["3day"] : elapsedDays === 4 ? w["4day"] : w["5day"];
-  var travelled = prev ? normCity(g.venue_city) !== normCity(prev.venue_city)
-    : !!(g.homeCity && normCity(g.venue_city) !== normCity(g.homeCity));
+  /* Travelled only when both cities are known and differ: an unknown
+     venue city is not proof of a trip, nor of staying put. */
+  var fromCity = prev ? normCity(prev.venue_city) : normCity(g.homeCity);
+  var toCity = normCity(g.venue_city);
+  var travelled = !!(fromCity && toCity && fromCity !== toCity);
   var travel = travelled ? w.travelyes : w.travelno;
   var shift = 0;
   if (prev && g.tz_offset_change_hours != null && isFinite(+g.tz_offset_change_hours))
@@ -225,15 +241,20 @@ function watchFlags(rows, todayMs) {
 }
 function seasonSummary(rows) {
   if(!rows.length) return null;
-  var idx=rows.map(function(r){return r.index;}).filter(function(v){return v!=null;});
-  function n(f){return rows.filter(f).length;}
-  return {games:rows.length,
+  /* The Cup final is in rows so rest, travel and density count it,
+     but the 82-game totals and rankings leave it out. Season travel
+     keeps its kilometres: the trip to the final really happened. */
+  var regular=rows.filter(countsRegular);
+  var idx=regular.map(function(r){return r.index;}).filter(function(v){return v!=null;});
+  function n(f){return regular.filter(f).length;}
+  return {games:regular.length,
     avgIndex: idx.length?Math.round(10*idx.reduce(function(a,b){return a+b;},0)/idx.length)/10:null,
     b2b:n(function(r){return r.profile==="B2B"||r.profile==="3IN4-B2B";}),
     threeInFour:n(function(r){return r.profile==="3IN4"||r.profile==="3IN4-B2B";}),
     restDeficit2:n(function(r){return r.restDays!=null&&r.oppRestDays!=null&&(r.restDays-r.oppRestDays)<=-2;}),
     travelKm:Math.round(rows.reduce(function(a,r){return a+(+r.travel_distance_km||0);},0)),
-    wins:n(function(r){return r.outcome==="W";}), losses:n(function(r){return r.outcome==="L";})};
+    wins:n(function(r){return r.outcome==="W";}), losses:n(function(r){return r.outcome==="L";}),
+    cupFinals:rows.length-regular.length};
 }
 function calendarWeeks(rows) {
   if(!rows.length) return [];
@@ -274,7 +295,9 @@ function annotateEloForm(rows){
     }
     stamp(g,h,a);
     var away=byKey[g.game_date_local+"|"+a+"|"+h]; if(away)stamp(away,a,h);
-    if(g.score_for!=null&&g.score_against!=null){
+    /* The Cup final does not move Elo, form or win rate: those are
+       regular-season measures. Its rest and travel still count. */
+    if(countsRegular(g)&&g.score_for!=null&&g.score_against!=null){
       var expH=1/(1+Math.pow(10,-((elo[h]+40)-elo[a])/400));
       var resH=+g.score_for>+g.score_against?1:0;
       elo[h]+=10*(resH-expH); elo[a]+=10*((1-resH)-(1-expH));
@@ -297,8 +320,11 @@ function gameDifficulty(g, injDiff){
   var restDiff=(g.restDays!=null&&g.oppRestDays!=null)?g.restDays-g.oppRestDays:0;
   f.push({label:"Rest difference ("+(restDiff>0?"+":"")+restDiff+" days)",value:r1(clamp(-restDiff*4,-12,12))});
   f.push({label:g.is_home?"Home game":"Away game",value:g.is_home?-3:3});
-  var travel=clamp((+g.travel_distance_km||0)/500,0,8);
-  f.push({label:"Travel into game ("+Math.round(+g.travel_distance_km||0)+" km)",value:r1(travel)});
+  var travelKnown=g.travel_distance_km!=null&&isFinite(+g.travel_distance_km);
+  var travel=travelKnown?clamp((+g.travel_distance_km)/500,0,8):0;
+  f.push({label:travelKnown
+    ? "Travel into game ("+Math.round(+g.travel_distance_km)+" km)"
+    : "Travel into game (not listed)",value:r1(travel)});
   var b2b=(g.profile==="B2B"||g.profile==="3IN4-B2B")?8:(g.profile==="3IN4"?5:0);
   f.push({label:"Density profile ("+g.profile+")",value:b2b});
   var alt=+g.venue_elevation_m||0;
@@ -363,17 +389,82 @@ function injuryWindow(selected, rows, today) {
            capped: !!(selected && selected > today) };
 }
 
+/* NBA Cup. Group and knockout Cup games count as regular-season
+   games; the final does not. The API may flag it (is_cup_final, or
+   counts_regular false, or a cup_final phase); until it does, the
+   final is the neutral-site December game between the two teams
+   showing 83 regular games, which identifies it and nothing else
+   (international neutral-site games still count). The final stays
+   in the list, marked counts_regular false, so rest, travel and
+   density count it while the 82-game totals leave it out. */
+function cupLabel(g) {
+  if (!g) return null;
+  if (g.is_cup_final || g.cup_final) return "Cup final";
+  if (g.is_cup_game || g.cup_game || g.is_cup) return "Cup game";
+  return null;
+}
+function countsRegular(g) {
+  return !(g && (g.is_cup_final || g.cup_final ||
+    g.counts_regular === false || g.counts_as_regular === false));
+}
 function regularSeasonOnly(games){
-  var regular=(games||[]).filter(function(g){return !g.season_phase||g.season_phase==="regular";});
-  /* NBA Cup final: the API marks it regular, but it does not count as a
-     regular-season game. Both finalists then show 83 games. Drop a
-     neutral-site game only when both teams have more than 82 regular
-     games, which identifies the final and nothing else (international
-     neutral-site games still count). */
-  var counts={}; regular.forEach(function(g){counts[g.team]=(counts[g.team]||0)+1;});
-  return regular.filter(function(g){
-    return !(g.is_neutral_site && counts[g.team]>82 && counts[g.opponent]>82);
+  var phases = { regular:1, cup:1, nba_cup:1, cup_final:1 };
+  var regular=(games||[]).filter(function(g){
+    return !g.season_phase || phases[g.season_phase];
+  }).map(function(g){
+    var r = Object.assign({}, g);
+    r.venue_city = cleanPlace(r.venue_city);
+    r.venue_name = cleanPlace(r.venue_name);
+    var label = String(r.game_type || r.game_label || r.label || "");
+    r.is_cup_final = !!(r.is_cup_final || r.cup_final ||
+      r.is_cup_final_game || r.counts_regular === false ||
+      r.counts_as_regular === false || r.season_phase === "cup_final" ||
+      /cup final/i.test(label));
+    r.is_cup_game = !!(r.is_cup_game || r.cup_game || r.is_cup ||
+      r.is_cup_final || /cup/i.test(label));
+    r.counts_regular = !r.is_cup_final;
+    return r;
   });
+  var counts={}; regular.forEach(function(g){counts[g.team]=(counts[g.team]||0)+1;});
+  regular.forEach(function(g){
+    if (g.is_cup_final) return;
+    var month = String(g.game_date_local || "").slice(5,7);
+    if (g.is_neutral_site && counts[g.team]>82 && counts[g.opponent]>82 &&
+        (!month || month === "12")) {
+      g.is_cup_final = true; g.is_cup_game = true; g.counts_regular = false;
+    }
+  });
+  return regular;
+}
+/* Injury status in plain words. The feed's DTD (day-to-day) is
+   Questionable. Difficulty counts Out and Doubtful as a whole
+   player and Questionable as half a player. */
+function statusLabel(st) {
+  st = String(st || "");
+  if (/out/i.test(st)) return "Out";
+  if (/doubt/i.test(st)) return "Doubtful";
+  if (/quest|day[- ]to[- ]day|^\s*dtd\b/i.test(st)) return "Questionable";
+  if (/avail/i.test(st)) return "Available";
+  return st || "Listed";
+}
+function availabilityWeight(st) {
+  var label = statusLabel(st);
+  return (label === "Out" || label === "Doubtful") ? 1
+    : label === "Questionable" ? 0.5 : 0;
+}
+function availabilityTotal(groups) {
+  return (groups || []).reduce(function (sum, g) {
+    return sum + availabilityWeight(g.latest && g.latest.status);
+  }, 0);
+}
+function documentTitle(view, ctx) {
+  ctx = ctx || {};
+  var base = "NBA Schedule Density";
+  if (view === "team" && ctx.team) return ctx.team + " \u00b7 " + base;
+  if (view === "players" && ctx.team) return ctx.team + " players \u00b7 " + base;
+  if (view === "game" && ctx.game) return ctx.game + " \u00b7 " + base;
+  if (view === "league") return "League \u00b7 " + base;
+  return base;
 }
 /* Two-point shooting: the API sends no two-point figures, so work them
    out as field goals minus threes, made and attempted. */
@@ -430,7 +521,7 @@ function splitAvailability(groups, anchorMs) {
   var DAY = 86400000, current = [], recent = [];
   function last(g) { return parseDate(g.latest && g.latest.last); }
   function listed(g) {
-    return /out|doubt|quest/i.test(g.latest && g.latest.status || "");
+    return availabilityWeight(g.latest && g.latest.status) > 0;
   }
   var newest = (groups || []).map(last)
     .filter(function (t) { return t != null && t <= anchorMs + DAY; })
@@ -662,6 +753,8 @@ if (typeof module !== "undefined" && module.exports) {
     annotateEloForm, gameDifficulty, injuryWindow, regularSeasonOnly,
     nextGame, defaultGameDate, splitAvailability, availabilityAnchor,
     filterLogsToSchedule, twoPoint, PROFILE_LABEL,
+    cupLabel, countsRegular, cleanPlace, venueLabel,
+    statusLabel, availabilityWeight, availabilityTotal, documentTitle,
     CONFERENCE, ordinal, densityBlend, tileColor, stripColor,
     teamVerdict, gameVerdict, playersVerdict, leagueVerdict,
     mapOldAddress, presetWeights, QUICK_GROUPS, applyQuickSliders,
@@ -713,8 +806,17 @@ function restLabel(r) {
 }
 function fixtureLabel(r) {
   var base = (r.is_home ? "vs " : "at ") + (r.opponent_name || TEAM_NAME[r.opponent] || r.opponent);
-  if (r.is_neutral_site && r.venue_city) base += ", in " + r.venue_city;
+  var cup = cupLabel(r);
+  if (cup) base += ", " + cup;
+  if (r.is_neutral_site)
+    base += cleanPlace(r.venue_city) ? ", in " + cleanPlace(r.venue_city)
+      : cleanPlace(r.venue_name) ? ", at " + cleanPlace(r.venue_name)
+      : ", at a neutral site";
   return base;
+}
+function cupTag(r) {
+  var cup = cupLabel(r);
+  return cup ? '<span class="cup-tag">' + esc(cup) + "</span>" : "";
 }
 function resultLabel(r) {
   if (r.score_for != null && r.score_against != null)
@@ -726,7 +828,8 @@ function resultLabel(r) {
 function logoHtml(tri, cls) {
   return '<span class="badge ' + (cls || "") + '" style="background:' +
     (TEAM_COLOR[tri] || "#1d2422") + '"><span class="badge-letters">' + esc(tri) + "</span>" +
-    '<img src="' + logoUrl(tri) + '" alt="" loading="lazy" onerror="this.remove()"></span>';
+    '<img src="' + logoUrl(tri) + '" alt="" loading="lazy" ' +
+    'onload="this.parentNode.classList.add(\'has-logo\')" onerror="this.remove()"></span>';
 }
 function infoBtn(key, label) {
   return '<button class="info-btn" type="button" data-info="' + key +
@@ -1166,14 +1269,6 @@ function loadSeasonInjuryEvents(tri, season) {
     return ev;
   });
 }
-function statusLabel(st) {
-  st = String(st || "");
-  if (/out/i.test(st)) return "Out";
-  if (/doubt/i.test(st)) return "Doubtful";
-  if (/quest/i.test(st)) return "Questionable";
-  if (/avail/i.test(st)) return "Available";
-  return st || "Listed";
-}
 function injuryGroupHtml(g) {
   var e = g.latest;
   var main = '<span class="status-pill st-' + statusLabel(e.status).toLowerCase() + '">' +
@@ -1224,11 +1319,12 @@ var GLOSSARY = [
   ["Back-to-back","A game the day after the previous game, with no rest day between. B2B where space is short."],
   ["3 in 4","The third game within a four-day span. A game can be both 3 in 4 and a back-to-back."],
   ["Two or more days less rest","Games where the opponent had at least two more rest days than this team."],
-  ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Not a win probability."],
+  ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
   ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update."],
   ["Player load","Minutes combined with how little rest the player had, on a fixed 0 to 100 scale. Exposure, not risk."],
   ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
-  ["Availability","Players listed Out, Doubtful or Questionable on the newest official report. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],
+  ["Availability","Players listed Out, Doubtful or Questionable on the newest official report; day-to-day (DTD) in the feed is shown as Questionable. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],
+  ["NBA Cup final","The Cup final does not count in the 82-game totals, rankings, Elo or form, but it is a real game, so rest, travel and density count it. Earlier Cup games count as regular-season games and are labelled Cup game."],
   ["Travel","Venue to venue distance into the game, not the actual flight routing. Trips east and west count games where the time zone shifted that way."],
   ["Altitude","Venue elevation in metres. Denver, at about 1,600 m, is the only regular venue above 1,500 m."],
   ["Weights","How much each factor counts towards density. Presets are Default, Travel-heavy and Rest-heavy; quick sliders move whole groups; fine-tune has all 25 settings. Changing weights rescales every game, so figures are not comparable across settings."]
@@ -1262,8 +1358,9 @@ function openAbout() {
     "facts. There is no injury-risk score and no win probability.</p>" +
     "<p>Schedule, travel and injury data come from airball and airball_api, the same " +
     "engine behind the Road Trip Report. Density profiles come from each team's own " +
-    "game dates; a season opener counts as 3+ rest days. The NBA Cup final does not " +
-    "count as a regular-season game and is left out.</p>" +
+    "game dates; a season opener counts as 3+ rest days. The NBA Cup final is " +
+    "left out of the 82-game totals and rankings, but rest, travel and density " +
+    "count it, because the teams still played it.</p>" +
     '<p><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> · ' +
     '<a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> · ' +
     '<a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a> · ' +
@@ -1483,13 +1580,25 @@ function mapSvg(routes, points, labels, height, aria) {
     h += '<circle class="map-point' + (p[3] ? " " + p[3] : "") + '" cx="' +
       X(p[1]).toFixed(1) + '" cy="' + Y(p[0]).toFixed(1) + '" r="' + (p[2] || 3) + '"/>';
   });
+  var seenLabel = {}, placedLabels = [];
   (labels || []).forEach(function (l) {
-    if (l.lat == null || !l.text || /^[-–—\s]+$/.test(String(l.text))) return;
+    var text = cleanPlace(l.text);
+    if (l.lat == null || !text || seenLabel[text]) return;
+    /* Nearby labels (Los Angeles / Inglewood) draw over each other:
+       keep the first, which is the venue city. */
+    if (placedLabels.some(function (q) {
+      return Math.abs(q.x - X(l.lon)) < 46 && Math.abs(q.y - Y(l.lat)) < 18;
+    })) return;
+    seenLabel[text] = 1;
+    placedLabels.push({ x: X(l.lon), y: Y(l.lat) });
+    /* West-coast labels (San Francisco) sit below the point: above it
+       they cover the route arcing east out of the city. */
+    var west = X(l.lon) < W * 0.3;
     var lx = Math.max(8, Math.min(
-      W - 8 - String(l.text).length * 8, X(l.lon) + 8));
-    var ly = Math.max(18, Math.min(H - 8, Y(l.lat) - 8));
+      W - 8 - text.length * 8, X(l.lon) + (west ? -4 : 8)));
+    var ly = Math.max(18, Math.min(H - 8, Y(l.lat) + (west ? 22 : -8)));
     h += '<text class="map-label" x="' + lx.toFixed(1) + '" y="' + ly.toFixed(1) +
-      '">' + esc(l.text) + "</text>";
+      '">' + esc(text) + "</text>";
   });
   return h + "</svg>";
 }
@@ -1500,7 +1609,7 @@ function routesFor(tri) {
         normCity(r.prevCity) !== normCity(r.venue_city))
       routes.push({ from: [+r.prevLat, +r.prevLon], to: [+r.venue_lat, +r.venue_lon],
         cls: "map-route-grey", date: r.game_date_local });
-    if (r.venue_lat != null && !seen[r.venue_city]) {
+    if (r.venue_lat != null && cleanPlace(r.venue_city) && !seen[r.venue_city]) {
       seen[r.venue_city] = 1;
       points.push([+r.venue_lat, +r.venue_lon, 3]);
     }
@@ -1594,7 +1703,7 @@ function segHtml(name, options, current) {
 /* ----- Team screen ----- */
 function teamMonths(rows) {
   var months = {};
-  rows.forEach(function (r) {
+  rows.filter(countsRegular).forEach(function (r) {
     var m = r.game_date_local.slice(0, 7);
     (months[m] = months[m] || []).push(r.index);
   });
@@ -1749,7 +1858,9 @@ function calendarHtml(rows) {
         '" title="' + esc(fmtDate(iso) + " " + fixtureLabel(r) + " · density " + r.index) +
         '"><small>' + new Date(ms).getUTCDate() + "</small><strong>" +
         (r.is_home ? "" : "at ") + esc(r.opponent) + "</strong><span>" + r.index +
-        (b2b ? " B2B" : "") + "</span></button>";
+        (b2b ? " B2B" : "") + "</span>" +
+        (cupLabel(r) ? '<span class="cal-cup">Cup</span>' : "") +
+        "</button>";
     }
   }
   return h + "</div>";
@@ -1795,7 +1906,9 @@ function scheduleTableHtml(rows) {
     esc(state.tableSearch) + '">' +
     segHtml("table-filter", [["All","All"],["Upcoming","Upcoming"],
       ["Back-to-backs","Back-to-backs"],["74 and up","74 and up"]], state.tableFilter) +
-    '<span class="muted">' + shown.length + " games</span></div>";
+    '<span class="muted">' + shown.filter(countsRegular).length + " games" +
+    (shown.some(function (r) { return !countsRegular(r); })
+      ? " plus the Cup final" : "") + "</span></div>";
   h += '<div class="table-wrap tall"><table class="data schedule-table"><thead><tr>' +
     th("date","Date") + "<th>Game</th><th>Result</th><th>Rest</th><th>Their rest</th>" +
     th("difficulty","Difficulty") + th("index","Density") + th("movIndex","Average") +
@@ -1804,7 +1917,8 @@ function scheduleTableHtml(rows) {
     return '<tr><td class="nowrap">' + fmtDate(r.game_date_local) + "</td>" +
       '<td><button type="button" class="link-btn" data-open-game="' + r.game_date_local +
       '" title="' + esc(fixtureLabel(r)) + '">' +
-      esc((r.is_home ? "vs " : "at ") + shortName(r.opponent)) + "</button></td>" +
+      esc((r.is_home ? "vs " : "at ") + shortName(r.opponent)) + "</button>" +
+      cupTag(r) + "</td>" +
       "<td>" + esc(resultLabel(r)) + "</td>" +
       "<td>" + esc(shortRestLabel(r.profile, r.isOpener)) + "</td>" +
       "<td>" + esc(r.oppProfile ? shortRestLabel(r.oppProfile) : "—") + "</td>" +
@@ -1856,6 +1970,7 @@ function totalsHtml(rows) {
   }).join("") + "</div>";
 }
 function restResultsHtml(rows) {
+  rows = rows.filter(countsRegular);
   var head = '<div class="block-head"><h3>Rest and results</h3>' +
     segHtml("rest-view", [["summary","Summary"],["matrix","By their rest"]], state.restView) +
     "</div>";
@@ -2013,11 +2128,15 @@ function renderTeam(el) {
     h += '<button type="button" class="next-card" data-open-game="' + next.game_date_local + '">' +
       "<h3>" + esc(when) + ", " + esc(fixtureLabel(next)) + "</h3>" +
       '<p class="next-sub">' + fmtDate(next.game_date_local) + ", " +
-      esc(next.venue_city || "") + ". " + esc(restLabel(next)) + ".</p>" +
+      esc(venueLabel(next)) + ". " + esc(restLabel(next)) +
+      (cupLabel(next) ? ". " + esc(cupLabel(next)) : "") + ".</p>" +
       '<div class="next-figures"><span><strong>' + next.index + "</strong><small>density</small></span>" +
       "<span><strong>" + next.difficulty + "</strong><small>difficulty, " +
       esc(next.difficultyBand.toLowerCase()) + "</small></span></div>" +
-      '<div class="next-meta"><span>' + fmtInt(next.travel_distance_km) + " km<small>travel in</small></span>" +
+      '<div class="next-meta"><span>' +
+      (next.travel_distance_km == null ? "Not listed"
+        : fmtInt(next.travel_distance_km) + " km") +
+      "<small>travel in</small></span>" +
       "<span>" + fmt(next.oppEloBefore) + "<small>" + esc(shortName(next.opponent)) +
       " Elo</small></span></div>" +
       '<p class="next-week">' + esc(weekLine) + "</p>" +
@@ -2039,8 +2158,10 @@ function renderTeam(el) {
           "<span>" + (r.is_home ? "" : "at ") + esc(r.opponent) + "</span>" +
           "<strong>" + r.index + "</strong><small>Difficulty " + r.difficulty + "</small>" +
           "<small>" + esc(restLabel(r)) + "</small><small>" +
-          (r.travel_distance_km ? fmtInt(r.travel_distance_km) + " km" : "No travel") +
-          "</small></button>";
+          (r.travel_distance_km == null ? "Travel not listed"
+            : r.travel_distance_km ? fmtInt(r.travel_distance_km) + " km" : "No travel") +
+          "</small>" + (cupLabel(r)
+            ? "<small>" + esc(cupLabel(r)) + "</small>" : "") + "</button>";
       }).join("") + "</div>";
   } else {
     h += '<p class="muted">No games left this season.</p>';
@@ -2055,7 +2176,9 @@ function renderTeam(el) {
       ? (state.month ? monthName(parseDate(state.month + "-01")) + " " +
           state.month.slice(0, 4) + ", day by day" : "The season, day by day")
       : (state.month ? "Games in " + monthName(parseDate(state.month + "-01"))
-          : "All " + rows.length + " games");
+          : "All " + rows.filter(countsRegular).length + " games" +
+            (rows.some(function (r) { return !countsRegular(r); })
+              ? " plus the Cup final" : ""));
   h += '<section class="card season-card"><div class="block-head"><h3>' +
     esc(seasonTitle) + " " + infoBtn("Density", "density") + "</h3>" +
     segHtml("team-tab", [["trend","Trend"],["calendar","Calendar"],["table","Table"]],
@@ -2223,6 +2346,7 @@ function whyHtml(g, o) {
       .replace(/Density profile \(3\+\)/, "3+ rest days")
       .replace(/Opponent strength \(Elo (\d+) vs (\d+)\)/, "Opponent strength, Elo $1 against $2")
       .replace(/Rest difference \(([+-]?\d+) days\)/, "Rest compared with them ($1 days)")
+      .replace("Travel into game (not listed)", "Travel in, not listed")
       .replace(/Travel into game \(0 km\)/, "Travel in, none")
       .replace(/Travel into game \((\d+) km\)/, "Travel in, $1 km")
       .replace(/Altitude \((\d+) m, home team — no penalty\)/, "Altitude, home team")
@@ -2391,13 +2515,24 @@ function loadWhoIsOut(g, o) {
     var withOut = $("with-out");
     if (res[0] && res[1] && withOut) {
       var tri = whyTeam;
-      var mine = tri === g.team ? res[0].current.length : res[1].current.length;
-      var theirs = tri === g.team ? res[1].current.length : res[0].current.length;
+      var mineData = tri === g.team ? res[0] : res[1];
+      var theirsData = tri === g.team ? res[1] : res[0];
+      /* Out and Doubtful count whole, Questionable (DTD) half. */
+      var mine = availabilityTotal(mineData.current);
+      var theirs = availabilityTotal(theirsData.current);
       var row = tri === g.team ? g : o;
       var score = gameDifficulty(row, mine - theirs).score;
-      withOut.innerHTML = "<strong>With who is out counted, " + mine + " player" +
-        (mine === 1 ? "" : "s") + " against " + theirs + ", it is " + score +
-        " for " + esc(shortName(tri)) + ".</strong>";
+      function players(n) {
+        return fmt(n, n % 1 ? 1 : 0) + " player" + (n === 1 ? "" : "s");
+      }
+      var anyQuestionable = mineData.current.concat(theirsData.current)
+        .some(function (x) {
+          return statusLabel(x.latest.status) === "Questionable"; });
+      withOut.innerHTML = "<strong>With who is out counted, " + players(mine) +
+        " against " + players(theirs) + ", it is " + score +
+        " for " + esc(shortName(tri)) + ".</strong>" +
+        (anyQuestionable
+          ? " Questionable players count as half a player." : "");
     } else if (withOut) {
       withOut.textContent = "Injury listings unavailable, so this score excludes who is out.";
     }
@@ -2459,6 +2594,7 @@ function renderGame(el) {
       return '<option value="' + r.game_date_local + '"' +
         (r.game_date_local === state.date ? " selected" : "") + ">" +
         fmtDate(r.game_date_local) + ", " + esc(shortName(r.opponent)) +
+        (cupLabel(r) ? " · " + cupLabel(r) : "") +
         (r.score_for != null ? " · " + resultLabel(r) : "") + "</option>";
     }).join("") + "</select>" +
     '<button type="button" class="btn btn-ghost picker-btn" id="game-next"' +
@@ -2474,9 +2610,15 @@ function renderGame(el) {
     (g.venue_name ? ", " + esc(g.venue_name) : "") +
     (g.venue_elevation_m != null ? ", " + fmtInt(g.venue_elevation_m) +
       " m above sea level" : "") +
-    (g.is_neutral_site && g.venue_city ? ", in " + esc(g.venue_city) : "") +
+    (g.is_neutral_site
+      ? (cleanPlace(g.venue_city) ? ", in " + esc(cleanPlace(g.venue_city))
+         : cleanPlace(g.venue_name) ? "" : ", at a neutral site") : "") +
+    (cupLabel(g) === "Cup final"
+      ? ". NBA Cup final: left out of the 82-game totals and rankings, " +
+        "but rest, travel and density count it"
+      : cupLabel(g) ? ". NBA Cup game" : "") +
     (played ? "" : g._ms < parseDate(todayIso()) ? ". Result pending." : "") +
-    "</p></div>" +
+    ".</p></div>" +
     '<div class="title-actions"><button type="button" class="btn btn-ghost" id="watch-btn">' +
     (watched ? "Watching " + esc(shortName(state.team)) : "Watch " + esc(shortName(state.team))) +
     '</button><button type="button" class="btn btn-ghost" id="copy-link">Copy link</button></div></div>';
@@ -2501,8 +2643,11 @@ function renderGame(el) {
       " · " + esc(shortName(g.opponent)) + " " + g.score_against + " · " +
       esc(shortName(winner)) + " won</p>";
   h += '<h4 class="cmp-group">Schedule</h4>';
-  h += compareRow("Travel that day", +g.travel_distance_km || 0, +o.travel_distance_km || 0,
-    { format: function (v) { return v ? fmtInt(v) + " km" : "None"; } });
+  h += compareRow("Travel that day",
+    g.travel_distance_km == null ? null : +g.travel_distance_km,
+    o.travel_distance_km == null ? null : +o.travel_distance_km,
+    { format: function (v) {
+        return v == null ? "Not listed" : v ? fmtInt(v) + " km" : "No travel"; } });
   h += compareRow("Time zones crossed", Math.abs(g.shift || 0), Math.abs(o.shift || 0));
   h += compareRow("Rest days",
     g.restDays == null ? 3 : g.restDays,
@@ -2540,19 +2685,27 @@ function renderGame(el) {
   tripRoute(o, "map-route-red");
   tripRoute(g, "map-route-blue");
   var labels = [{ lat: g.venue_lat != null ? +g.venue_lat : null,
-    lon: g.venue_lon != null ? +g.venue_lon : null, text: g.venue_city }];
+    lon: g.venue_lon != null ? +g.venue_lon : null,
+    text: cleanPlace(g.venue_city) }];
   [g, o].forEach(function (row) {
-    if (row.prevCity && normCity(row.prevCity) !== normCity(row.venue_city))
+    if (cleanPlace(row.prevCity) && normCity(row.prevCity) !== normCity(row.venue_city))
       labels.push({ lat: row.prevLat != null ? +row.prevLat : null,
         lon: row.prevLon != null ? +row.prevLon : null, text: row.prevCity });
   });
   function tripLine(row) {
-    if (!row.travel_distance_km || normCity(row.prevCity) === normCity(row.venue_city))
+    if (row.travel_distance_km == null)
+      return esc(shortName(row.team)) + "'s travel in is not listed.";
+    var sameCity = normCity(row.prevCity) &&
+      normCity(row.prevCity) === normCity(row.venue_city);
+    if (!row.travel_distance_km && sameCity)
       return esc(shortName(row.team)) + " is already " +
         (row.is_home ? "home" : "there") + ".";
+    if (!row.travel_distance_km)
+      return esc(shortName(row.team)) + " has no travel listed into " +
+        esc(venueLabel(row)) + ".";
     return esc(shortName(row.team)) + " " + fmtInt(row.travel_distance_km) + " km (" +
       fmtInt(+row.travel_distance_km * 0.621371) + " miles) from " +
-      esc(row.prevCity || "the last game") + ".";
+      esc(cleanPlace(row.prevCity) || "the last game") + ".";
   }
   var mapBlock = '<section class="card"><h3>How they got here</h3><p class="note">' +
     tripLine(g) + " " + tripLine(o) + "</p>" +
@@ -2723,7 +2876,11 @@ function renderPlayers(el) {
       '<p class="note">Only players on the newest official report' +
       (data.newest ? ", " + fmtDate(data.newest) : "") +
       (avail.finished ? ", at the end of " + seasonLabel(season) : "") +
-      ". An empty list does not mean everyone is healthy.</p></div>" +
+      ". An empty list does not mean everyone is healthy." +
+      (data.current.some(function (x) {
+         return statusLabel(x.latest.status) === "Questionable"; })
+        ? " Questionable players count as half a player in difficulty." : "") +
+      "</p></div>" +
       "<div><h3>Listed that month, not on the latest report</h3>" +
       (data.recent.length
         ? '<ul class="injury-list">' + data.recent.map(injuryGroupHtml).join("") + "</ul>"
@@ -2872,7 +3029,9 @@ function renderPlayers(el) {
       '<div class="player-head"><span class="headshot-wrap"><span class="initials">' +
       esc(initials) + "</span>" +
       (me.headshot_url ? '<img class="headshot" src="' + esc(me.headshot_url) +
-        '" alt="' + esc(me.player) + '" onerror="this.remove()">' : "") + "</span>" +
+        '" alt="' + esc(me.player) + '" ' +
+        'onload="this.parentNode.classList.add(\'has-photo\')" ' +
+        'onerror="this.remove()">' : "") + "</span>" +
       "<div><h3>" + esc(me.player) + "</h3><p class=\"note\">" + playedAll.length +
       " of " + rows.filter(function (r) { return r.outcome; }).length +
       ' games played</p></div>' +
@@ -3023,7 +3182,8 @@ function leagueHead(tab) {
     title = "Who gets the least rest";
     var counts = TEAMS.map(function (t) {
       return { tri: t[0], n: teamRows(t[0]).filter(function (r) {
-        return r.profile === "3IN4" || r.profile === "3IN4-B2B"; }).length };
+        return countsRegular(r) &&
+          (r.profile === "3IN4" || r.profile === "3IN4-B2B"); }).length };
     }).sort(function (a, b) { return b.n - a.n; });
     sentence = shortName(counts[0].tri) + " plays three games in four days " +
       counts[0].n + " times. " + shortName(counts[counts.length - 1].tri) +
@@ -3123,7 +3283,8 @@ function leagueScheduleHtml() {
       "</span></td></tr>";
   }).join("");
   return h + "</tbody></table></div>" +
-    '<p class="note">One cell per game from game ' + state.rolling + ". " +
+    '<p class="note">One cell per game from game ' + state.rolling +
+    ", plus the Cup final for the two finalists. " +
     (state.whose === "face"
       ? "Ranked by the opponents' " + state.rolling +
         "-game density shown in the Opponents' density column. "
@@ -3134,8 +3295,8 @@ function leagueRestHtml() {
   var order = ["3IN4-B2B","3IN4","B2B","1","2","3+"];
   var rowsData = TEAMS.map(function (t) {
     var games = teamRows(t[0]).filter(function (r) {
-      return state.restLoc === "All" ||
-        (state.restLoc === "Home") === !!r.is_home;
+      return countsRegular(r) && (state.restLoc === "All" ||
+        (state.restLoc === "Home") === !!r.is_home);
     });
     var row = { tri: t[0], name: t[1] };
     order.forEach(function (p) {
@@ -3211,12 +3372,12 @@ function leagueTravelHtml() {
     td.westGames + " west (" + fmtInt(td.westKm) + " km)" +
     (neutral.length ? ", and " + neutral.length + " neutral-site game" +
       (neutral.length === 1 ? "" : "s") + " in " +
-      neutral.map(function (r) { return r.venue_city; }).join(", ") : "") + ".</p>" +
+      neutral.map(function (r) { return venueLabel(r); }).join(", ") : "") + ".</p>" +
     mapSvg(data.routes.map(function (r) {
       return { from: r.from, to: r.to, cls: "map-route-red" }; }),
       data.points,
       homeRow ? [{ lat: +homeRow.venue_lat, lon: +homeRow.venue_lon,
-        text: homeRow.venue_city }] : [], 380,
+        text: cleanPlace(homeRow.venue_city) }] : [], 380,
       "Travel map for " + TEAM_NAME[chosen]) +
     '<p class="note">Lines join consecutive game cities. They are estimates, ' +
     "not real flight plans.</p></div>";
@@ -3729,6 +3890,15 @@ var wakingTimer = null;
 function renderScreen() {
   renderSeq++;
   var el = $("screen");
+  var titleGame = state.view === "game" && state.computed
+    ? selectedGame() : null;
+  document.title = documentTitle(state.view, {
+    team: TEAM_NAME[state.team],
+    game: titleGame ? shortName(titleGame.opponent) +
+      (titleGame.is_home ? " at " : " v ") + shortName(titleGame.team) +
+      ", " + fmtDate(titleGame.game_date_local) +
+      (cupLabel(titleGame) ? ", " + cupLabel(titleGame) : "") : null
+  });
   clearTimeout(wakingTimer);
   if (state.loading) {
     el.innerHTML = skeletonHtml();

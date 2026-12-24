@@ -532,3 +532,47 @@ table.data.schedule-table td:nth-child(5){white-space:normal}
 @media (max-width:699px){
   .map-label{font-size:16px}
 }
+
+/* Cup final / DTD / small fixes */
+.cup-tag{display:inline-block;margin-left:8px;padding:1px 7px;border-radius:20px;
+  background:#efe7d9;color:var(--quiet);font-size:11px;font-weight:700;
+  letter-spacing:.02em;vertical-align:middle;white-space:nowrap}
+.cal-cup{font-size:11px;font-weight:700;color:var(--quiet)}
+/* injury rows: pill, name and since line up whether or not the row
+   expands to multiple listings */
+.injury-group{flex:1;min-width:0}
+.status-pill{min-width:96px;text-align:center;flex:none}
+.inj-main{min-width:0}
+.inj-since{margin-left:auto;text-align:right;min-width:84px;flex:none}
+/* initials/letters are a fallback only: once the photo or logo has
+   loaded they must not show through its transparent parts */
+.headshot{background:#efe7d9}
+.headshot-wrap.has-photo .initials{visibility:hidden}
+.badge.has-logo .badge-letters{visibility:hidden}
+/* other-month calendar days: quieter, but readable (no opacity fade) */
+.cal-out{opacity:1;background:#ece3d0;color:var(--quiet)}
+.cal-out small{color:#4c554f;font-weight:600}
+.cal-game.cal-out{outline:1px dashed rgba(86,96,91,.55);outline-offset:-3px}
+/* games table: date and opponent stay put on sideways scroll */
+table.data.schedule-table th:nth-child(1),
+table.data.schedule-table td:nth-child(1){position:sticky;left:0;z-index:2;
+  background:var(--card)}
+table.data.schedule-table th:nth-child(2),
+table.data.schedule-table td:nth-child(2){position:sticky;left:88px;z-index:2;
+  background:var(--card);box-shadow:6px 0 6px -6px rgba(29,36,34,.35)}
+table.data.schedule-table thead th:nth-child(1),
+table.data.schedule-table thead th:nth-child(2){z-index:3}
+/* map labels: stronger halo so routes stay visible behind text */
+.map-label{stroke-width:4px}
+@media (max-width:699px){
+  .status-pill{min-width:88px;padding:3px 6px}
+  .inj-since{min-width:72px}
+  .map-label{stroke-width:5px}
+}
+
+table.data.schedule-table th:nth-child(1){width:88px}
+table.data.schedule-table th:nth-child(2){width:118px}
+@media (max-width:699px){
+  .cal-cell{min-height:68px}
+  .cal-cup{font-size:10px;line-height:1.15}
+}

@@ -828,7 +828,7 @@ function stretchLeague(byTeam, tri, from, days) {
   });
   return out;
 }
-/* Earliest realistic sleep, moved from the Road Trip Report unchanged:
+/* Earliest realistic sleep:
    2.5 h game + 1 h afterwards; if the next game is more than 50 km
    away they fly straight after, at 750 km/h plus 0.75 h on the ground,
    and the time is shown in the next city's time zone. */
@@ -1112,7 +1112,7 @@ function readAddress() {
     state.team = q.get("team").toUpperCase();
   var mapped = mapOldAddress(q.get("view"), q.get("tab"));
   state.view = mapped.view;
-  /* Stretch. Old Road Trip Report links (?team=&from=&days=) have no
+  /* Stretch. Old stretch links (?team=&from=&days=) have no
      view, so a from date on its own also opens it. */
   var from = parseDate(q.get("from")) != null ? q.get("from").slice(0, 10) : null;
   state.scope = q.get("scope") === "stretch" || (from && !q.get("view")) ? "stretch" : "season";
@@ -1612,8 +1612,8 @@ function openAbout() {
     "facts. " + (WIN_LIVE ? "Win chance comes from a separate model, explained under League, " +
     "Model. There is no injury-risk score.</p>"
       : "There is no injury-risk score and no win probability.</p>") +
-    "<p>Schedule, travel and injury data come from airball and airball_api, the same " +
-    "engine behind the original Road Trip Report. Density profiles come from each team's own " +
+    "<p>Schedule, travel and injury data come from airball and airball_api. " +
+    "Density profiles come from each team's own " +
     "game dates; a season opener counts as 3+ rest days. The NBA Cup final and " +
     "play-in games are left out of the 82-game totals and rankings, but rest, " +
     "travel and density count them, because the teams still played them.</p>" +

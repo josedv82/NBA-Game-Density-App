@@ -11,10 +11,9 @@ HTML, CSS and JavaScript, no build step and no framework. Verdict
 first, opponent side-by-side comparison, players and injury listings,
 season calendar heatmap, historical season compare, and a
 browser-local watchlist that flags upcoming back-to-backs and 2+ day
-rest deficits. The Road Trip Report lives inside it as Team, Next
-stretch, and the win-probability model as the Game screen's Win chance
-card (next game and played games only) plus League, Model. The old
-Road Trip Report and prediction sites forward to those screens.
+rest deficits. Team, Next stretch lays out a chosen stretch of dates,
+and the win-probability model shows as the Game screen's Win chance
+card (next game and played games only) plus League, Model.
 
 See [`web/README.md`](web/README.md) for how each screen and number
 works.
@@ -67,7 +66,6 @@ history.
 - [airball](https://github.com/josedv82/airball) — the schedule engine
 - [airball_api](https://github.com/josedv82/airball_api) — the API
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier) — the win-chance model; its predictions now show in this app, and its old site forwards to League, Model
-- [Road Trip Report](https://github.com/josedv82/road-trip-report) — retired as a separate app; it forwards to Team, Next stretch in this app
 
 Jose Fernandez on X: [@the_hidden_game](https://x.com/the_hidden_game).
 

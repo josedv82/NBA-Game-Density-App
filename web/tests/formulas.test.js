@@ -151,3 +151,25 @@ test("seasonSummary + calendarWeeks", () => {
   const w=calendarWeeks(rows); assert.equal(w.length,1); assert.equal(w[0][0].game.opponent,undefined);
   assert.equal(w[0].filter(d=>d.game).length,2);
 });
+
+const { loadMetrics, travelDirection, returnRamp } = require("../app.js");
+test("loadMetrics weighted index, ACWR, altitude", () => {
+  const logs=[{_ms:parseDate("2026-01-01"),game_date:"2026-01-01",minutes:20},
+    {_ms:parseDate("2026-01-29"),game_date:"2026-01-29",minutes:40},
+    {_ms:parseDate("2026-02-02"),game_date:"2026-02-02",minutes:30}];
+  const rows=[{game_date_local:"2026-01-01",index:50,venue_elevation_m:100},
+    {game_date_local:"2026-01-29",index:100,venue_elevation_m:1609},
+    {game_date_local:"2026-02-02",index:0,venue_elevation_m:100}];
+  const m=loadMetrics(logs,rows);
+  assert.equal(m.minutesWeightedIndex,55.6); assert.equal(m.highAltitudeGames,1);
+  assert.equal(m.acute7,70);
+});
+test("travelDirection + returnRamp", () => {
+  const td=travelDirection([{tz_offset_change_hours:2,travel_distance_km:1000,tipoff_utc:"2026-01-02T03:00:00Z",venue_lon:-75},
+    {tz_offset_change_hours:-1,travel_distance_km:500}]);
+  assert.equal(td.eastKm,1000); assert.equal(td.westKm,500); assert.equal(td.netShift,1);
+  const logs=[{_ms:parseDate("2026-01-01"),minutes:30},{_ms:parseDate("2026-02-01"),minutes:10},
+    {_ms:parseDate("2026-02-03"),minutes:20}];
+  const rr=returnRamp(logs,parseDate("2026-02-01"));
+  assert.equal(rr.games14,2); assert.equal(rr.mpg14,15); assert.equal(rr.baselineMpg,30);
+});

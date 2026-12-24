@@ -544,3 +544,23 @@ test("player logs: playoff games outside the schedule are left out", () => {
   // no schedule loaded yet: keep logs rather than blanking the screen
   assert.equal(filterLogsToSchedule(logs, []).length, 4);
 });
+
+test("Play-in stays for rest/travel/density, out of the 82 totals", () => {
+  const { cupLabel, countsRegular, extraGamesLabel } = require("../app.js");
+  const games=[];
+  for(let i=0;i<82;i++) games.push({team:"ATL",opponent:"NYK",season_phase:"regular"});
+  games.push({team:"ATL",opponent:"ORL",season_phase:"play_in",
+              game_date_local:"2025-04-15",venue_city:"Orlando"});
+  games.push({team:"ATL",opponent:"MIA",season_phase:"play_in",
+              game_date_local:"2025-04-18",venue_city:"Atlanta"});
+  games.push({team:"ATL",opponent:"BOS",season_phase:"playoffs",
+              game_date_local:"2025-04-20",venue_city:"Boston"});
+  const out=regularSeasonOnly(games);
+  assert.equal(out.length,84);              // playoffs dropped, play-in kept
+  assert.equal(out.filter(g=>g.counts_regular).length,82);
+  const pi=out.filter(g=>g.is_play_in);
+  assert.equal(pi.length,2);
+  assert.ok(pi.every(g=>!countsRegular(g)&&cupLabel(g)==="Play-in"));
+  assert.equal(extraGamesLabel(out)," plus 2 play-in games");
+  assert.equal(extraGamesLabel(out.slice(0,82)),"");
+});

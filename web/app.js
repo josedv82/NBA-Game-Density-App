@@ -1116,15 +1116,42 @@ function injuryEvents(data){
   out.sort(function(a,b){return String(b.date).localeCompare(String(a.date));});
   return out;
 }
+function cleanReason(r){ return String(r||"").replace(/^\s*Injury\/Illness\s*[-—:]\s*/i,"").replace(/^\s*Injury\/Illness\s+/i,"").trim(); }
+function groupInjuries(events){
+  var by={};
+  (events||[]).forEach(function(e){
+    var player=e.player||e.Player||"Unknown player";
+    var item={player:player,status:e.status||e.Status||"Listed",
+      reason:cleanReason(e.reason||e.Reason||e.notes||""),
+      first:e.first_seen||e.FirstSeen||e.date||"",last:e.last_seen||e.LastSeen||e.date||""};
+    (by[player]=by[player]||[]).push(item);
+  });
+  return Object.keys(by).map(function(player){
+    var hist=by[player].sort(function(a,b){return String(b.last||b.first).localeCompare(String(a.last||a.first));});
+    // collapse exact duplicate spells
+    hist=hist.filter(function(h,i){return i===0||JSON.stringify(h)!==JSON.stringify(hist[i-1]);});
+    return {player:player,latest:hist[0],history:hist,count:hist.length};
+  }).sort(function(a,b){return String(b.latest.last).localeCompare(String(a.latest.last));});
+}
+function injuryGroupHtml(g){
+  var e=g.latest;
+  var main='<span class="status-pill '+statusClass(e.status)+'">'+esc(e.status)+'</span> <strong>'+esc(g.player)+'</strong> · '+esc(e.reason)+
+    ' <span class="muted">'+esc(e.first)+(e.last&&e.last!==e.first?' → '+esc(e.last):"")+'</span>';
+  if(g.count<2) return '<li>'+main+'</li>';
+  return '<li><details class="injury-group"><summary>'+main+' <span class="muted">· '+g.count+' listings, expand history</span></summary>'+
+    '<ul class="injury-history">'+g.history.map(function(h){
+      return '<li>'+esc(h.first)+(h.last&&h.last!==h.first?' → '+esc(h.last):"")+' · '+esc(h.status)+' · '+esc(h.reason)+'</li>';}).join("")+'</ul></details></li>';
+}
 function injuryCount(tri, date){
   var d0=new Date(date+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
   return fetchJSON(API_BASE+"/v1/teams/"+tri+"/players/road-trip?from="+d0.toISOString().slice(0,10)+"&days=31")
-   .then(function(p){return injuryEvents(p.data||p).length;});
+   .then(function(p){return groupInjuries(injuryEvents(p.data||p)).length;});
 }
 function injuryListHtml(tri,events){
-  return '<div><h4>'+esc(TEAM_NAME[tri]||tri)+' ('+events.length+')</h4>'+
-   (events.length?'<ul class="injury-list">'+events.slice(0,8).map(function(e){
-     return '<li><span class="status-pill '+statusClass(e.status)+'">'+esc(e.status||"Listed")+'</span> <strong>'+esc(e.player||"")+'</strong> · '+esc(e.reason||"")+'</li>';}).join("")+'</ul>'
+  var groups=groupInjuries(events);
+  return '<div><h4>'+esc(TEAM_NAME[tri]||tri)+' ('+groups.length+' player'+(groups.length===1?"":"s")+')</h4>'+
+   (groups.length?'<ul class="injury-list">'+groups.slice(0,8).map(injuryGroupHtml).join("")+'</ul>'+
+     (groups.length>8?'<p class="muted">+ '+(groups.length-8)+' more players in Players &amp; availability.</p>':"")
     :'<p class="empty-state">No listings in this window.</p>')+'</div>';
 }
 function loadCompareInjuries(g){
@@ -1901,12 +1928,10 @@ function renderInjuries(holder) {
      var events=injuryEvents(data);
      if(!events.length){ holder.innerHTML="<h3>Availability — injury listings, "+winLabel+"</h3>"+
        "<p class='muted'>No injury listings reported in this window. That is not a guarantee everyone is healthy.</p>"; return; }
-     holder.innerHTML="<h3>Availability — injury listings, "+winLabel+"</h3>"+
-      "<p class='muted'>Listed status and reason from official reports via airball. No injury-risk probability is shown.</p>"+
-      "<ul class='injury-list'>"+events.map(function(e){
-        return "<li><strong>"+esc(e.player||e.Player||"")+"</strong> · "+esc(e.status||e.Status||"Listed")+
-        " · "+esc(e.reason||e.Reason||e.notes||"")+
-        " <span class='muted'>"+esc(e.first_seen||e.FirstSeen||e.date||"")+" → "+esc(e.last_seen||e.LastSeen||"")+"</span></li>";}).join("")+"</ul>";
+     var groups=groupInjuries(events);
+     holder.innerHTML="<h3>Availability — "+groups.length+" player"+(groups.length===1?"":"s")+" listed, "+winLabel+"</h3>"+
+      "<p class='muted'>One row per player, latest status first. Expand a player to see earlier listings in this window. Official reports via airball; no injury-risk probability.</p>"+
+      "<ul class='injury-list'>"+groups.map(injuryGroupHtml).join("")+"</ul>";
    }).catch(function(e){ holder.innerHTML="<h3>Availability</h3><p class='muted'>Injury listings unavailable: "+esc(e.message)+"</p>"; });
 }
 function exportSvgPng(svg,name){ if(!svg)return; var xml=new XMLSerializer().serializeToString(svg);

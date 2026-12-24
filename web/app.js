@@ -1431,7 +1431,7 @@ function renderPlayerLoad() {
       '<canvas class="chart" id="load-trend" width="900" height="520"></canvas>' +
       '<p class="muted">' + esc(loadScopeNote()) + "</p></div>" +
       "</div></div>";
-    bindInfo(el);
+    bindInfo(el); el.appendChild(injHolder);
     $("player-filter").addEventListener("change", function (e) {
       state.player = e.target.value; renderPlayerLoad();
     });

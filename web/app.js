@@ -357,6 +357,7 @@ if (typeof module !== "undefined" && module.exports) {
 /* ---------- browser app ---------- */
 if (typeof document !== "undefined") (function () {
 var $ = function (id) { return document.getElementById(id); };
+function sectionHead(eyebrow,title,desc){return '<div class="section-head"><span>'+esc(eyebrow)+'</span><h3>'+esc(title)+'</h3>'+(desc?'<p class="muted">'+esc(desc)+'</p>':"")+'</div>';}
 function esc(s) { return String(s == null ? "" : s)
   .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
   .replace(/"/g,"&quot;"); }
@@ -898,25 +899,21 @@ function teamColumn(g, isSelected) {
     movHtml = "Not enough games for moving index.";
   else movHtml = fmt(mov, 1) + (otherMov != null && mov > otherMov
     ? ' <span class="caret">▲</span>' : "");
-  return "<div>" +
+  return '<div class="team-col">' +
     '<img class="team-logo" src="' + logoUrl(tri) + '" alt="' + esc(name) +
       ' logo" onerror="this.style.visibility=\'hidden\'">' +
-    "<div>Win % before: " + (isSelected?fmt(g.winPctBefore,3):fmt((oppRow(g)||{}).winPctBefore,3)) + "</div>" +
-    "<div>Elo: <strong>" + fmt(isSelected?g.eloBefore:g.oppEloBefore) + "</strong> · Last 10: " +
-      (isSelected?g.formW+"–"+g.formL:((oppRow(g)||{}).formW||0)+"–"+((oppRow(g)||{}).formL||0)) + "</div>" +
-    "<h1>" + esc(name) + "</h1>" +
-    '<div class="' + (home ? "loc-home" : "loc-away") + '">' +
-      (home ? "Home" : "Away") + "</div>" +
-    "<div>" + (pts == null ? "" : esc(pts) + " pts") + "</div>" +
-    (winner ? '<div><span class="winner-tag"> Winner </span></div>' : "") +
+    "<h3>" + esc(name) + "</h3>" +
+    '<div class="' + (home ? "loc-home" : "loc-away") + '">' + (home ? "Home" : "Away") + "</div>" +
+    (pts == null ? "" : '<div class="team-score">' + esc(pts) + " pts" + (winner ? ' <span class="winner-tag">Winner</span>' : "") + "</div>") +
     "<div>" + (profile
-      ? '<span class="profile p-' + profile.replace("+","p") + '">' +
-        esc(PROFILE_LABEL[profile]) + "</span>"
+      ? '<span class="profile p-' + profile.replace("+","p") + '">' + esc(PROFILE_LABEL[profile]) + "</span>"
       : profileChip(null)) + "</div>" +
-    "<div>Game Index:</div><div><strong>" + fmt(index) + "</strong>" +
-      (otherIndex != null && index > otherIndex ? ' <span class="caret">▲</span>' : "") +
-      "</div>" +
-    "<div>" + state.rolling + " Games Moving Index:</div><div>" + movHtml + "</div>" +
+    '<div class="team-index"><span>Game index</span><strong>' + fmt(index) +
+      (otherIndex != null && index > otherIndex ? ' <span class="caret">▲</span>' : "") + "</strong></div>" +
+    '<div class="muted">Rolling index ' + movHtml + "</div>" +
+    '<div class="muted">Elo ' + fmt(isSelected?g.eloBefore:g.oppEloBefore) + " · Last 10 " +
+      (isSelected?g.formW+"–"+g.formL:((oppRow(g)||{}).formW||0)+"–"+((oppRow(g)||{}).formL||0)) +
+      " · Win % before " + (isSelected?fmt(g.winPctBefore,3):fmt((oppRow(g)||{}).winPctBefore,3)) + "</div>" +
     "</div>";
 }
 function renderGameCard() {
@@ -957,13 +954,13 @@ function renderGameCard() {
   if (g.prevCity && normCity(g.prevCity) !== normCity(g.venue_city))
     labels.push({ lat: g.prevLat != null ? +g.prevLat : null,
                   lon: g.prevLon != null ? +g.prevLon : null, text: g.prevCity });
-  h += '<div class="gamecard-grid">' + teamColumn(g, true) +
+  h += sectionHead("The game","Matchup and travel into it","") + '<div class="box"><div class="gamecard-grid">' + teamColumn(g, true) +
     "<div><h1>" + esc(g.venue_city || "") + "</h1><h5>" + esc(g.venue_name || "") +
     "</h5><div>" + routeHtml + "</div><div>" + distHtml + "</div>" +
     '<div class="icon-actions">' +
-    '<button type="button" id="btn-gamestats" style="background:#2e8b57" title="Game Stats" aria-label="Game Stats">▦</button>' +
+    '<button type="button" id="btn-gamestats" style="background:#2e8b57" title="Game stats" aria-label="Game stats">Game stats</button>' +
     "</div>" + mapSvg(routes, points, labels) + "</div>" +
-    teamColumn(g, false) + "</div>";
+    teamColumn(g, false) + "</div></div>";
 
   h += opponentCompare(g);
   el.innerHTML = h;
@@ -1064,7 +1061,7 @@ function opponentCompare(g){
   function travel(r){ return r.travel_distance_km!=null?fmt(r.travel_distance_km)+" km":(r.travelled?"Travelled":"No travel"); }
   var watched=watchlist.indexOf(state.team)>=0;
   var diff=gameDifficulty(g,null);
-  return '<div class="box compare-box"><h3>Game difficulty: '+diff.score+'/100 — '+diff.band+'</h3>'+
+  return sectionHead("Difficulty","How hard this game is","")+'<div class="box compare-box"><h3>Game difficulty: '+diff.score+'/100 — '+diff.band+'</h3>'+
    '<p class="muted">Model-free difficulty index for '+esc(TEAM_NAME[g.team])+'. Base 50. Positive factors make it harder, negative easier. Not a win probability.</p>'+
    diff.factors.slice().sort(function(a,b){return b.value-a.value;}).map(function(x){ var w=Math.min(100,Math.abs(x.value)*5);
      var tip=x.label+": "+(x.value>0?"adds "+x.value+" difficulty points":x.value<0?"removes "+Math.abs(x.value)+" difficulty points":"no effect")+". Base is 50; higher is harder.";
@@ -1074,22 +1071,17 @@ function opponentCompare(g){
    '<button type="button" id="watch-btn" class="preset-btn">'+(watched?"★ Watching "+esc(state.team)+" — remove":"☆ Watch "+esc(state.team))+'</button>'+
    divergingBars(g,o)+
    '<div class="table-wrap"><table class="data compare"><thead><tr><th></th><th>'+esc(TEAM_NAME[g.team])+'</th><th>'+esc(TEAM_NAME[g.opponent]||g.opponent)+'</th></tr></thead><tbody>'+
-   row("Elo before",fmt(g.eloBefore),fmt(o.eloBefore))+
    row("Elo difference",fmt(g.eloDiff),fmt(o.eloDiff))+
    row("Form last 10",g.formW+"–"+g.formL,o.formW+"–"+o.formL)+
    row("Win % before",fmt(g.winPctBefore,3),fmt(o.winPctBefore,3))+
-   row("Rest days",fmt(g.restDays),fmt(o.restDays))+
    row("Rest difference",fmt(g.restDays!=null&&o.restDays!=null?g.restDays-o.restDays:null),fmt(o.restDays!=null&&g.restDays!=null?o.restDays-g.restDays:null))+
    row("Density profile",profileChip(g.profile),profileChip(o.profile))+
-   row("Game index",fmt(g.index),fmt(o.index))+
    row("Moving index",fmt(g.movIndex,1),fmt(o.movIndex,1))+
-   row("Travel into game",travel(g),travel(o))+
    row("Time-zone shift",fmt(g.shift)+"h",fmt(o.shift)+"h")+
-   row("Games last 7 days",gamesIn(teamRows(g.team),g._ms,7),gamesIn(teamRows(g.opponent),g._ms,7))+
    row("Games last 14 days",gamesIn(teamRows(g.team),g._ms,14),gamesIn(teamRows(g.opponent),g._ms,14))+
    row("Injury listings (31d)",'<span id="cmp-inj-home">…</span>','<span id="cmp-inj-opp">…</span>')+
    '</tbody></table></div><p class="muted">Factual schedule and availability context. No win or injury-risk prediction.</p></div>'+
-   '<div class="box"><h3>Availability both teams</h3><div class="injury-cols" id="cmp-injuries"><p class="muted">Loading injury listings…</p></div></div>';
+   sectionHead("Availability","Who is listed","One row per player, latest status first.")+'<div class="box"><h3>Availability both teams</h3><div class="injury-cols" id="cmp-injuries"><p class="muted">Loading injury listings…</p></div></div>';
 }
 /* API shape: events live per player (data.players[].injuries[]), each with
    date + description ("Out — Injury/Illness - ... (official NBA injury
@@ -1254,7 +1246,7 @@ function drawHist(holder,cur){
 /* ---------- Schedule Table ---------- */
 function renderScheduleTable() {
   var el = $("tab-scheduletable");
-  el.innerHTML = infoBtn("index", "About Game Index");
+  el.innerHTML = infoBtn("index", "About Game Index") + sectionHead("Every game","Full schedule table","Grouped by month. Difficulty and density are schedule measures, not win chances.");
   bindInfo(el);
   var rows = teamRows().map(function (r) {
     return { month: monthName(r._ms), date: r.game_date_local,
@@ -1290,14 +1282,14 @@ function renderRolling() {
   var el = $("tab-rollingdensity");
   var rows = teamRows().filter(function (r) { return r.movIndex > 0; });
   var team = TEAM_NAME[state.team];
-  var head = infoBtn("rolling", "About This Dashboard") +
+  var head = infoBtn("rolling", "About This Dashboard") + sectionHead("Rolling index","Hard stretches over time","") +
     "<h3>Rolling density — " + esc(team) + " vs opponents</h3>" +
     '<p class="muted">Each point is the average density index over the last ' + state.rolling +
     ' games. Higher means a harder recent stretch. Hover a point for the game; click to open it.</p>' +
     '<div class="legend-row"><span><i class="legend-line team"></i>' + esc(team) + '</span>' +
     '<span><i class="legend-line opp"></i>Opponent in that game</span></div>';
   if (!rows.length) {
-    el.innerHTML = head + '<p class="empty-state">Not enough games yet for a ' + state.rolling + '-game rolling average.</p>' + calendarHtml() + '<div class="box" id="historical"></div>';
+    el.innerHTML = sectionHead("Calendar","The season by day","") + calendarHtml() + head + '<p class="empty-state">Not enough games yet for a ' + state.rolling + '-game rolling average.</p><div class="box" id="historical"></div>';
     bindInfo(el); renderHistorical($("historical")); return;
   }
   var vals=[]; rows.forEach(function(r){vals.push(r.movIndex); if(r.oppMovIndex>0)vals.push(r.oppMovIndex);});
@@ -1320,11 +1312,11 @@ function renderRolling() {
     '<polygon points="'+padL+','+Y(lo)+' '+area+' '+(W-padR)+','+Y(lo)+'" fill="rgba(179,64,42,.10)"/>'+
     '<polyline points="'+line(function(r){return r.oppMovIndex;})+'" fill="none" stroke="#245a7a" stroke-width="2" stroke-dasharray="6 4"/>'+
     '<polyline points="'+area+'" fill="none" stroke="#b3402a" stroke-width="2.8"/>'+dots+monthTicks+'</svg>';
-  el.innerHTML = head + svg +
+  el.innerHTML = sectionHead("Calendar","The season by day","") + calendarHtml() + head + svg +
     '<div class="stat-strip"><span>Typical (median) rolling index: <strong>'+esc(team)+' '+fmt(medianOf(function(r){return r.movIndex;}),1)+'</strong></span>'+
     '<span>Opponents <strong>'+fmt(medianOf(function(r){return r.oppMovIndex;}),1)+'</strong></span>'+
     '<span>Axis starts at '+lo+', not zero, so changes are visible.</span></div>' +
-    calendarHtml() + '<div class="box" id="historical"></div>';
+    '<div class="box" id="historical"></div>';
   bindInfo(el);
   el.querySelectorAll("[data-cal-date],[data-open-game]").forEach(function(b){
     b.addEventListener("click",function(){ state.date=b.getAttribute("data-cal-date")||b.getAttribute("data-open-game");
@@ -1335,7 +1327,7 @@ function renderRolling() {
 /* ---------- Outcome ---------- */
 function renderOutcome() {
   var el = $("tab-outcome");
-  el.innerHTML = infoBtn("outcome", "About This Dashboard");
+  el.innerHTML = infoBtn("outcome", "About This Dashboard") + sectionHead("Outcomes","Rest and results so far","Played games only. Small samples: read as context, not proof.");
   bindInfo(el);
   var rows = teamRows();
   var combo = [];
@@ -1355,7 +1347,7 @@ function renderOutcome() {
     { key:"L", label:"L", style:function () { return "background:#bfc9ca;color:darkred;font-weight:700"; } }
   ];
   el.appendChild(dataTable({ rows: combo, columns: wlCols,
-    caption: "Game outcomes for all game density combinations for games played by the selected team and season." }));
+    caption: "Wins and losses by rest pattern, team vs opponent." }));
   var ha = ["Home","Away"].map(function (loc) {
     var games = rows.filter(function (r) {
       return (r.is_home ? "Home" : "Away") === loc && r.outcome; });
@@ -1363,36 +1355,11 @@ function renderOutcome() {
       W: games.filter(function (r) { return r.outcome === "W"; }).length,
       L: games.filter(function (r) { return r.outcome === "L"; }).length };
   });
-  el.appendChild(dataTable({ rows: ha, caption: "Game outcome by location.",
+  el.appendChild(dataTable({ rows: ha, caption: "Wins and losses by location.",
     columns: [
       { key:"location", label: TEAM_NAME[state.team], style:function (r) {
           return "color:" + (r.location === "Home" ? "#1f6f9f" : "#c0392b") + ";font-weight:700"; } },
       wlCols[2], wlCols[3] ] }));
-  var counts = PROFILES.map(function (p) {
-    return { type: p,
-      team: rows.filter(function (r) { return r.profile === p; }).length,
-      opposition: rows.filter(function (r) { return r.oppProfile === p; }).length };
-  });
-  var played=rows.filter(function(r){return r.outcome&&r.restDiff!=null;});
-  if(played.length){
-    var W=720,H=260,pad=44;
-    var dots=played.map(function(r){ var cx=pad+(r.restDiff+4)/8*(W-2*pad);
-      var cy=H-pad-((r.index||0)/100)*(H-2*pad);
-      return '<circle cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" r="5" fill="'+(r.outcome==="W"?"#0a7d3b":"#b3402a")+'" opacity=".75"><title>'+esc(r.game_date_local)+' vs '+esc(r.opponent)+' · rest diff '+(r.restDiff>0?"+":"")+r.restDiff+'d · index '+fmt(r.index)+' · '+r.outcome+'</title></circle>';}).join("");
-    var scatter='<div class="box"><h3>Rest advantage vs result</h3><p class="muted">Each dot is a played game. Right means more rest than the opponent, up means higher density. Green won, red lost. Hover for the game.</p>'+
-     '<svg class="chart-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Rest advantage against result scatter">'+
-     '<line x1="'+(W/2)+'" y1="'+pad+'" x2="'+(W/2)+'" y2="'+(H-pad)+'" stroke="#cbbfa9" stroke-dasharray="4 4"/>'+
-     '<line x1="'+pad+'" y1="'+(H-pad)+'" x2="'+(W-pad)+'" y2="'+(H-pad)+'" stroke="#cbbfa9"/>'+dots+
-     '<text x="'+pad+'" y="'+(H-12)+'" class="svg-small">Less rest</text><text x="'+(W-pad)+'" y="'+(H-12)+'" text-anchor="end" class="svg-small">More rest</text>'+
-     '<text x="8" y="'+pad+'" class="svg-small">Harder</text></svg></div>';
-    el.insertAdjacentHTML("beforeend",scatter);
-  }
-  el.appendChild(dataTable({ rows: counts,
-    caption: "Density counts by team & opponents..",
-    columns: [
-      { key:"type", label:"", html:function (r) { return profileChip(r.type); } },
-      { key:"team", label: TEAM_NAME[state.team] },
-      { key:"opposition", label:"Opposition" } ] }));
 }
 
 /* ---------- Player Load (Team by Team) ---------- */
@@ -1423,7 +1390,7 @@ function renderPlayerLoad() {
         '<p class="empty-state">No player game logs returned for ' +
         esc(TEAM_NAME[state.team]) + " in " + seasonLabel(state.season) +
         ". Nothing has been substituted.</p>";
-      bindInfo(el); return;
+      bindInfo(el); el.appendChild(injHolder); return;
     }
     var players = [];
     var seen = {};
@@ -1490,14 +1457,9 @@ function renderPlayerLoad() {
       '<div class="table-wrap"><table class="data"><thead><tr><th>Player</th><th>Games</th><th>Minutes trend</th><th>Load change</th></tr></thead><tbody>'+
       roster.map(function(r){return '<tr><td>'+esc(r.player)+'</td><td>'+r.games+'</td><td>'+r.spark+'</td><td title="Average load change, second half vs first">'+(r.change>0?"+":"")+r.change+'</td></tr>';}).join("")+
       '</tbody></table></div></div>';
-    el.innerHTML = infoBtn("playerload", "About Player Load") + rosterHtml +
-      '<details class="box"><summary>Full Roster</summary>' +
-      "<h3>" + esc(TEAM_NAME[state.team]) + " Player Load for Season " +
-      seasonLabel(state.season) + "</h3>" +
-      '<p class="muted">Start of Season &gt; · Regular Season Games · ' +
-      "tile colour is Player Load (white → red). " + esc(loadScopeNote()) + "</p>" +
-      heat + "</details>" +
-      '<div class="box"><h3>Individual Player Load</h3><div class="player-flex">' +
+    el.innerHTML = infoBtn("playerload", "About Player Load") +
+      sectionHead("Roster","Who carries the load","Load change across the season, then one player in detail.") + rosterHtml +
+      '<div class="box"><h3>One player</h3><div class="player-flex">' +
       "<div>" + (me.headshot_url
         ? '<img class="headshot" src="' + esc(me.headshot_url) + '" alt="' +
           esc(me.player) + '" onerror="this.remove()">' : "") +
@@ -1518,7 +1480,7 @@ function renderPlayerLoad() {
       '<canvas class="chart" id="load-trend" width="900" height="520"></canvas>' +
       '<p class="muted">' + esc(loadScopeNote()) + "</p></div>" +
       "</div></div>";
-    bindInfo(el); el.appendChild(injHolder);
+    bindInfo(el); el.insertBefore(injHolder, el.children[1]||null);
     $("player-filter").addEventListener("change", function (e) {
       state.player = e.target.value; renderPlayerLoad();
     });
@@ -1528,7 +1490,7 @@ function renderPlayerLoad() {
 
     var lm=loadMetrics(mine, teamRows()), td=travelDirection(teamRows());
     var loadBox=document.createElement("div"); loadBox.className="box";
-    loadBox.innerHTML="<h3>Load analysis — "+esc(me.player)+"</h3>"+
+    loadBox.innerHTML=sectionHead("One player","Load in detail","")+"<h3>Load analysis — "+esc(me.player)+"</h3>"+
      "<div class='table-wrap'><table class='data compare'><tbody>"+
      "<tr><th>Minutes-weighted density index</th><td>"+fmt(lm.minutesWeightedIndex,1)+"</td></tr>"+
      "<tr><th>Acute minutes (last 7 days)</th><td>"+lm.acute7+"</td></tr>"+
@@ -1540,6 +1502,11 @@ function renderPlayerLoad() {
      "<tr><th>Return-from-injury ramp</th><td id='return-ramp'>Checking injury listings…</td></tr>"+
      "</tbody></table></div><p class='muted'>Exposure facts only. No injury-risk probability, no readiness verdict.</p>";
     el.appendChild(loadBox);
+    var heatBox=document.createElement("details"); heatBox.className="box";
+    heatBox.innerHTML='<summary>Full roster load heatmap</summary>'+
+      "<h3>" + esc(TEAM_NAME[state.team]) + " player load, " + seasonLabel(state.season) + "</h3>" +
+      '<p class="muted">Regular-season games in date order. Tile colour is player load, white to red. ' + esc(loadScopeNote()) + "</p>" + heat;
+    el.appendChild(heatBox);
     (function(){ var from=state.season+"-10-01";
       fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+from+"&days=240")
       .then(function(p){ var ev=injuryEvents(p.data||p);
@@ -1628,8 +1595,8 @@ function drawLoadTrend(mine) {
 var densityLocations = { Home: true, Away: true };
 function renderDensityCounts() {
   var el = $("tab-densitycounts");
-  el.innerHTML =
-    '<div class="controls-row"><div><label>Select Game Location(s)</label>' +
+  el.innerHTML = sectionHead("Rest patterns","Density counts by team","How often each team lands in each rest pattern.") +
+    '<div class="box"><div class="controls-row"><div><label>Game location</label>' +
     '<span class="checks">' +
     ["Home","Away"].map(function (loc) {
       return '<label><input type="checkbox" data-loc="' + loc + '"' +
@@ -1660,21 +1627,20 @@ function renderDensityCounts() {
     }});
   });
   $("dc-table").appendChild(dataTable({ rows: rows, columns: cols,
-    caption: "Density Type. Count by team for the selected season" }));
+    caption: "Games per rest pattern, by team." }));
 }
 
 /* ---------- All Teams: Heatmap ---------- */
 var heatmapBy = "Teams";
 function renderHeatmap() {
   var el = $("tab-heatmap");
-  el.innerHTML = infoBtn("heatmap", "More About Heatmaps") +
+  el.innerHTML = infoBtn("heatmap", "More About Heatmaps") + sectionHead("Rolling density","Every team, game by game","") +
     '<div class="controls-row"><span class="checks" role="radiogroup" aria-label="Heatmap values">' +
     ["Teams","Opponents"].map(function (v) {
       return '<label><input type="radio" name="by-team" value="' + v + '"' +
         (heatmapBy === v ? " checked" : "") + "> " + v + "</label>";
     }).join("") + "</span></div>" +
-    "<h3>" + state.rolling + " Games Rolling Density Index for all Regular Season Games in " +
-    seasonLabel(state.season) + "</h3>" +
+    "<h3>Rolling density index (" + state.rolling + " games), " + seasonLabel(state.season) + "</h3>" +
     '<p class="muted">Start of Season &gt; · Regular Season Games · ' +
     "Rolling Density Index, green (low) to red (high). Games before the " +
     "first full " + state.rolling + "-game window are not shown.</p>";
@@ -1710,8 +1676,8 @@ function renderHeatmap() {
 /* ---------- All Teams: Flight Routes ---------- */
 function renderFlightRoutes() {
   var el = $("tab-flightroutes");
-  var h = infoBtn("flight", "More About Flight Routes") +
-    "<h3>Flight routes by team</h3><p class=\"muted\">Click any map to enlarge it. Season: " +
+  var h = infoBtn("flight", "More About Flight Routes") + sectionHead("Travel","Flight routes by team","") +
+    "<p class=\"muted\">Click any map to enlarge it. Season: " +
     seasonLabel(state.season) + '</p><div class="flight-grid">';
   TEAMS.forEach(function (t) {
     var routes = [], points = [], seenPt={}, homeLabel=null;
@@ -1802,7 +1768,8 @@ function renderPlayerLoads() {
         }).join("") + "</select></div>";
     }
     el.innerHTML = infoBtn("playerloads", "About This Table") +
-      '<div class="controls-row">' +
+      sectionHead("Player load","Heaviest loads in the league","Ranked by the metric you choose.") +
+      '<details class="box filter-box"><summary>Filters — teams, months, weeks</summary><div class="controls-row">' +
       multi("pl-teams", "Teams", TEAMS.map(function (t) { return t[0]; }),
             plFilters.teams, function (tri) { return TEAM_NAME[tri]; }) +
       multi("pl-months", "Months", months, plFilters.months) +
@@ -1811,7 +1778,7 @@ function renderPlayerLoads() {
       ["Total load","Average load","Total minutes","Average minutes","Games","Back-to-backs","Participation"]
         .map(function (m) {
           return '<option' + (m === plFilters.metric ? " selected" : "") + ">" + m + "</option>";
-        }).join("") + "</select></div></div>" +
+        }).join("") + "</select></div></div></details>" +
       '<div class="controls-row"><div><label for="pl-search">Search player</label>'+
       '<input type="search" id="pl-search" placeholder="e.g. Jokic"></div>'+
       '<div><label for="pl-limit">Show</label><select id="pl-limit">'+
@@ -1914,8 +1881,7 @@ function renderVerdict() {
   el.innerHTML = "<strong>"+esc(TEAM_NAME[state.team])+" "+seasonLabel(state.season)+"</strong>"+
    " · Density index "+fmt(lr.avg,1)+" — <strong>"+lr.rank+" of "+lr.of+" hardest</strong> ("+lr.pct+"th percentile easier)"+
    " · Elo "+fmt(state.computed.elo[state.team])+" · "+b2b+" back-to-backs · Record "+wins+"–"+losses+
-   (hardest? " · Hardest game: "+esc(hardest.game_date_local)+" vs "+esc(hardest.opponent)+" (index "+fmt(hardest.index)+")" : "")+
-   '<div class="journey">Overview → Game matchup → Players &amp; availability → Schedule density → League compare</div>';
+   (hardest? " · Hardest game: "+esc(hardest.game_date_local)+" vs "+esc(hardest.opponent)+" (index "+fmt(hardest.index)+")" : "");
 }
 /* ---------- injuries / availability (factual spells, no risk score) ---------- */
 function renderInjuries(holder) {
@@ -1949,10 +1915,8 @@ function renderOverview() {
           || rows.filter(function(r){ return !r.outcome; })[0];
   var hardest = rows.slice().sort(function(a,b){ return (b.index||0)-(a.index||0); }).slice(0,5);
   var kpis = [
-    ["Density index", fmt(lr.avg,1), lr.rank + " of " + lr.of + " hardest"],
-    ["Elo", fmt(state.computed.elo[state.team]), "strength, prior games only"],
-    ["Record", sum.wins + "–" + sum.losses, sum.games + " games scheduled"],
-    ["Back-to-backs", sum.b2b, sum.threeInFour + " three-in-four stretches"],
+    ["Back-to-backs", sum.b2b, "0 rest days"],
+    ["Three in four", sum.threeInFour, "third game in four days"],
     ["Rest deficit 2+ days", sum.restDeficit2, "games vs a fresher opponent"],
     ["Travel", sum.travelKm.toLocaleString() + " km", "venue to venue, season total"]
   ];
@@ -2009,15 +1973,6 @@ function renderOverview() {
       '<button type="button" class="btn" data-open-game="' + next.game_date_local + '">Open matchup</button>'
     : '<p class="muted">No upcoming game in this season.</p>') + '</div></div>';
 
-  h += '<div class="box"><h3>Where to go next</h3><div class="next-links">' +
-    [["matchup","Game matchup","One game in detail"],
-     ["players","Players & availability","Load and injury listings"],
-     ["schedule","Schedule density","Calendar and rolling index"],
-     ["league","League compare","All 30 teams"]].map(function(l){
-      return '<button type="button" data-goto="' + l[0] + '"><strong>' + l[1] +
-        '</strong><span>' + l[2] + '</span></button>';
-    }).join("") + '</div></div>';
-
 
   /* --- centrepiece: hero, league strip, timeline, calendar, insights --- */
   var color = TEAM_COLOR[state.team] || "#b3402a";
@@ -2053,19 +2008,19 @@ function renderOverview() {
     (next?'<button type="button" class="hero-next" data-open-game="'+next.game_date_local+'">Next: '+esc(next.game_date_local)+' '+(next.is_home?"vs":"at")+' '+esc(next.opponent_name||TEAM_NAME[next.opponent])+' · difficulty '+fmt(next.difficulty)+' →</button>':"")+
     '</div><div class="hero-actions"><button type="button" class="btn" id="share-link">Copy link</button>'+
     '<button type="button" class="btn btn-ghost" id="export-chart">Export chart PNG</button></div></div>';
-  var insights='<div class="insights">'+
-    '<button type="button" data-insight="hardest" title="Open the hardest game"><strong>Hardest game</strong><span>'+esc(hardest[0].game_date_local)+' vs '+esc(hardest[0].opponent)+' · index '+fmt(hardest[0].index)+'</span></button>'+
-    '<button type="button" data-insight="pinch" title="See rest-deficit games in the calendar"><strong>'+pinch.length+' rest deficits</strong><span>2+ days less rest than opponent</span></button>'+
-    '<button type="button" data-insight="league" title="Compare with all 30 teams"><strong>'+lr.rank+' of '+lr.of+' hardest</strong><span>League density rank</span></button>'+
-    '<button type="button" data-insight="players" title="Minutes, load and availability"><strong>Players &amp; availability</strong><span>Who carries the load</span></button></div>';
-  h = hero + insights +
-    '<div class="box"><h3>League schedule ranking</h3><p class="muted">Average density index for every team this season. Higher means a harder schedule. '+esc(TEAM_NAME[state.team])+' is highlighted.</p>'+strip+'</div>'+
+  var parts=h.split('<div class="dash-grid">');
+  h = hero + sectionHead("At a glance","The pressure in four numbers","") + parts[0] +
+    sectionHead("Season shape","Where the pressure sits","Density game by game, then by month and rest pattern.") +
     '<div class="box"><h3>Density across the season</h3><p class="muted">Index per game, in date order. <span class="cal-legend"><i class="lg-high"></i>pinch point (top games by index) — click one to open that matchup</span></p>'+timeline+'</div>' +
-    calendarHtml() + h;
+    '<div class="dash-grid">' + parts[1] +
+    sectionHead("Pressure points","Hardest games and what is next","") +
+    '<div class="dash-grid">' + parts[2] +
+    sectionHead("Calendar","The season by day","Click a game to open its matchup.") + calendarHtml() +
+    '<details class="box rank-details"><summary>League schedule ranking — '+lr.rank+' of '+lr.of+' hardest</summary>' +
+    '<p class="muted">Average density index for every team this season, hardest first. Higher means a harder schedule. '+esc(TEAM_NAME[state.team])+' is highlighted.</p>'+strip+'</details>';
   el.innerHTML = h;
   el.querySelectorAll("[data-cal-date]").forEach(function(b){b.addEventListener("click",function(){state.date=b.getAttribute("data-cal-date");renderGameCard();renderDailyGames();showView("matchup");});});
   el.querySelectorAll("[data-rank-team]").forEach(function(b){b.addEventListener("click",function(){state.team=b.getAttribute("data-rank-team");var sel=$("team-filter");if(sel)sel.value=state.team;syncURL();recompute();renderAll();});});
-  el.querySelectorAll("[data-insight]").forEach(function(b){b.addEventListener("click",function(){var k=b.getAttribute("data-insight"); if(k==="hardest"){state.date=hardest[0].game_date_local;renderGameCard();showView("matchup");} else if(k==="pinch")showView("schedule"); else if(k==="league")showView("league"); else showView("players");});});
   var sh=$("share-link"); if(sh)sh.addEventListener("click",function(){syncURL(); if(navigator.clipboard)navigator.clipboard.writeText(location.href); toast("Link copied");});
   var ex=$("export-chart"); if(ex)ex.addEventListener("click",function(){exportSvgPng($("density-timeline"),state.team+"-density.png");});
   el.querySelectorAll("[data-open-game]").forEach(function(b){
@@ -2109,7 +2064,7 @@ var GLOSSARY=[["Density index","Schedule hardness per game, 0 to 100. Higher is 
 ["Sleep opportunity","Earliest estimated sleep after tip-off plus 3.5 hours. An estimate, not measured sleep."]];
 function renderGlossary(){
   var el=$("glossary"); if(!el)return;
-  el.innerHTML='<h3>Glossary</h3><div class="controls-row"><div><label for="glossary-search">Search terms</label>'+
+  el.innerHTML='<summary>Glossary</summary><div class="controls-row"><div><label for="glossary-search">Search terms</label>'+
    '<input type="search" id="glossary-search" placeholder="e.g. rest, Elo, load"></div></div><dl class="glossary-list" id="glossary-list"></dl>';
   function draw(){ var q=($("glossary-search").value||"").toLowerCase();
     var rows=GLOSSARY.filter(function(g){return !q||(g[0]+" "+g[1]).toLowerCase().indexOf(q)>=0;});

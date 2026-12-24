@@ -17,7 +17,6 @@ library(tidyverse)
 library(readxl)
 library(RcppRoll)
 library(nbastatR)
-library(ballr)
 library(maps)
 library(httr)
 library(jsonlite)
@@ -32,157 +31,60 @@ current_end_year <- if (lubridate::month(current_date) >= 10) current_year + 1 e
 season_years <- seq(current_end_year - 4, current_end_year)
 season_labels <- sprintf("%d-%02d", season_years - 1, season_years %% 100)
 
-fetch_league_games <- function(season_label) {
-  response <- httr::GET(
-    url = "https://stats.nba.com/stats/leaguegamefinder",
-    query = list(
-      LeagueID = "00",
-      Season = season_label,
-      SeasonType = "Regular Season"
-    ),
-    httr::add_headers(
-      `User-Agent` = "Mozilla/5.0",
-      Referer = "https://www.nba.com/",
-      Origin = "https://www.nba.com"
-    )
-  )
+# Schedule, rest and scores come from airball (via airball_api), the
+# single source for the suite. This app no longer fetches or rebuilds
+# schedule logic itself. Override the host with AIRBALL_API_URL.
+airball_api <- Sys.getenv("AIRBALL_API_URL",
+                          "https://airball-api.onrender.com")
+
+fetch_airball_features <- function(start_season, end_season) {
+  url <- sprintf("%s/nba_travel?start_season=%d&end_season=%d",
+                 airball_api, start_season, end_season)
+  response <- httr::GET(url, httr::timeout(180))
   httr::stop_for_status(response)
   payload <- httr::content(response, as = "text", encoding = "UTF-8")
-  data <- jsonlite::fromJSON(payload)
-  tibble::as_tibble(data$resultSets[[1]]$rowSet, .name_repair = "minimal") %>%
-    rlang::set_names(data$resultSets[[1]]$headers) %>%
-    mutate(Season = season_label)
+  tibble::as_tibble(jsonlite::fromJSON(payload, simplifyVector = TRUE))
 }
 
-games_raw <- purrr::map_dfr(season_labels, fetch_league_games)
+features <- fetch_airball_features(min(season_years) - 1,
+                                   max(season_years) - 1)
 
-games <- games_raw %>%
-  mutate(
-    Date = as.Date(GAME_DATE),
-    Location = ifelse(stringr::str_detect(MATCHUP, " vs\\. "), "Home", "Away"),
-    Team = TEAM_NAME,
-    Team_pts = PTS
-  ) %>%
-  arrange(Season, Team, Date) %>%
-  group_by(Season, Team) %>%
-  mutate(
-    Rest = pmax(as.integer(Date - lag(Date)) - 1, 0)
-  ) %>%
-  ungroup() %>%
-  mutate(Rest = as.character(Rest))
-
-dat <- games %>%
-  select(GAME_ID, Season, Date, Time = GAME_DATE, Team, Location, Rest) %>%
-  tidyr::pivot_wider(names_from = Location, values_from = c(Team, Rest), names_sep = " ") %>%
-  rename(
-    `Road Team` = `Team Away`,
-    `Home Team` = `Team Home`,
-    `Away Rest` = `Rest Away`,
-    `Home Rest` = `Rest Home`
-  ) %>%
-  mutate(Arena = NA_character_) %>%
-  select(Season, Date, Time, `Away Rest`, `Road Team`, `Home Team`, `Home Rest`, Arena)
-
-sco <- games %>%
-  select(GAME_ID, Date, Team, Team_pts) %>%
-  left_join(
-    games %>% select(GAME_ID, Opponent = Team, Opp_pts = Team_pts),
-    by = "GAME_ID"
-  ) %>%
-  filter(Team != Opponent) %>%
-  mutate(Attendance = NA_real_) %>%
-  select(Date, Team, Opponent, Team_pts, Opp_pts, Attendance)
-
-
-#Code performing a series fo team by team cleaning and tidying options (refactored for looping)####
-
-team_locations <- games_raw %>%
-  select(Team = TEAM_NAME, City = TEAM_CITY) %>%
-  distinct() %>%
-  mutate(
-    City = dplyr::case_when(
-      Team == "Brooklyn Nets" ~ "New York",
-      Team == "Golden State Warriors" ~ "San Francisco",
-      Team == "Minnesota Timberwolves" ~ "Minnesota",
-      Team == "Utah Jazz" ~ "Utah",
-      Team == "Indiana Pacers" ~ "Indiana",
-      Team == "Washington Wizards" ~ "Washington D.C.",
-      Team == "Oklahoma City Thunder" ~ "Oklahoma",
-      TRUE ~ City
-    )
+# Legacy city labels the app's zone/map code expects.
+legacy_city <- function(city, team) {
+  dplyr::case_when(
+    team == "Brooklyn Nets" ~ "New York",
+    team == "Golden State Warriors" ~ "San Francisco",
+    team == "Minnesota Timberwolves" ~ "Minnesota",
+    team == "Utah Jazz" ~ "Utah",
+    team == "Indiana Pacers" ~ "Indiana",
+    team == "Washington Wizards" ~ "Washington D.C.",
+    team == "Oklahoma City Thunder" ~ "Oklahoma",
+    TRUE ~ city
   )
-
-clean_team_name <- function(name) {
-  name <- stringr::str_trim(name)
-  name <- stringr::str_replace(name, "^Philadelphia ers$", "Philadelphia 76ers")
-  name
 }
 
-sco <- sco %>%
+sche <- features %>%
   mutate(
-    Team = clean_team_name(Team),
-    Opponent = clean_team_name(Opponent)
-  )
-
-opponent_lookup <- team_locations %>%
-  rename(Opponent = Team, City = City)
-
-build_team_schedule <- function(team_name, home_city, dat, sco, opponent_lookup) {
-  schedule <- dat %>%
-    filter(`Road Team` == team_name | `Home Team` == team_name) %>%
-    mutate(
-      Team = team_name,
-      Location = ifelse(`Road Team` == team_name, "Away", "Home"),
-      Opponent = ifelse(Location == "Away", `Home Team`, `Road Team`),
-      Rest = ifelse(Location == "Away", `Away Rest`, `Home Rest`),
-      `Opp Rest` = ifelse(Location == "Away", `Home Rest`, `Away Rest`),
-      Month = lubridate::month(Date)
-    ) %>%
-    select(Season, Team, Month, Date, Time, Opponent, Location, Arena, Rest, `Opp Rest`) %>%
-    left_join(opponent_lookup, by = "Opponent") %>%
-    mutate(City = ifelse(Location == "Home", home_city, City)) %>%
-    select(Season, Team, Month, Date, Time, Opponent, Location, City, Arena, Rest, `Opp Rest`)
-
-  score <- sco %>%
-    filter(Team == team_name | Opponent == team_name) %>%
-    mutate(
-      Team2 = ifelse(Team == team_name, paste(Team, Team_pts), Team),
-      Team2 = ifelse(Opponent == team_name, paste(Opponent, Opp_pts), Team2),
-      Opp2 = ifelse(Opponent != team_name, paste(Opponent, Opp_pts), Opponent),
-      Opp2 = ifelse(Opponent == team_name, paste(Team, Team_pts), Opp2)
-    ) %>%
-    select(Date, Team2, Opp2, Attendance) %>%
-    mutate(
-      Team = gsub("[[:digit:]]","",Team2),
-      Team_pts = as.numeric(gsub("[^0-9.-]", "", Team2)),
-      Opponent = gsub("[[:digit:]]","",Opp2),
-      Opp_pts = as.numeric(gsub("[^0-9.-]", "", Opp2))
-    ) %>%
-    select(-Team2, -Opp2) %>%
-    mutate(
-      Team = clean_team_name(Team),
-      Opponent = clean_team_name(Opponent)
-    ) %>%
-    mutate_if(is.character, trimws)
-
-  full_join(schedule, score, by = c("Team", "Date", "Opponent"))
-}
-
-
-#Code to create master dataet joining all the above####
-sche <- purrr::map2_dfr(
-  team_locations$Team,
-  team_locations$City,
-  ~build_team_schedule(.x, .y, dat, sco, opponent_lookup)
-) %>%
-
-  #corrects a minor bug with sixers scores
-  mutate(Opp_pts = ifelse(Opp_pts > 70000, Opp_pts - 76000, 
-                          ifelse(Opp_pts %in% 7000:8000, Opp_pts - 7600, Opp_pts))) %>% 
-  mutate(Team_pts = ifelse(Team_pts > 70000, Team_pts - 76000,
-                           ifelse(Team_pts %in% 7000:8000, Team_pts - 7600, Team_pts))) %>%
-  mutate(Rest = ifelse(Rest == "3", "3+", Rest)) %>%
+    Date = as.Date(Date),
+    Season = as.character(Season),
+    Month = lubridate::month(Date),
+    Time = as.character(Date),
+    City = legacy_city(City, ifelse(Location == "Home", Team, Opponent)),
+    Arena = Venue,
+    Rest = ifelse(is.na(Rest), NA_character_,
+                  ifelse(Rest >= 3, "3+", as.character(Rest))),
+    `Opp Rest` = ifelse(is.na(opponent_rest_days), NA_character_,
+                        ifelse(opponent_rest_days >= 3, "3+",
+                               as.character(opponent_rest_days))),
+    Team_pts = score_for,
+    Opp_pts = score_against,
+    Attendance = NA_real_
+  ) %>%
+  select(Season, Team, Month, Date, Time, Opponent, Location, City,
+         Arena, Rest, `Opp Rest`, Team_pts, Opp_pts, Attendance,
+         game_id_nba, game_id_espn) %>%
   arrange(Date)
+
 
 
 
@@ -359,7 +261,11 @@ statlogs2 <- full_join(team_games, player_games) %>% mutate(Participation = roun
 #loading data from other excels docs that will be used in the app ####
 
 #dataset containing all research and media articles
-articles <- read_excel("articles.xlsx", sheet = "articles") 
+articles <- if (file.exists("articles.xlsx")) {
+  read_excel("articles.xlsx", sheet = "articles")
+} else {
+  tibble::tibble(Type = character(), Year = integer())
+} 
 
 #dataset containing links to video highlights from the NBA content API.
 extract_video_url <- function(x) {
@@ -402,13 +308,9 @@ fetch_game_highlight <- function(game_id, team, opponent, date) {
   tibble::tibble(Team = team, Opponent = opponent, Date = date, Link = link)
 }
 
-highlights_index <- games_raw %>%
-  mutate(
-    Date = as.Date(GAME_DATE),
-    Team = TEAM_NAME,
-    Opponent = stringr::str_trim(stringr::str_replace(MATCHUP, ".* (vs\\.|@) ", ""))
-  ) %>%
-  distinct(GAME_ID, Team, Opponent, Date)
+highlights_index <- sche %>%
+  filter(!is.na(game_id_nba)) %>%
+  distinct(GAME_ID = game_id_nba, Team, Opponent, Date)
 
 highlights <- purrr::pmap_dfr(
   list(highlights_index$GAME_ID, highlights_index$Team, highlights_index$Opponent, highlights_index$Date),

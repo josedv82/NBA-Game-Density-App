@@ -22,14 +22,14 @@ select,input[type=search],input[type=number],input[type=text]{width:100%;padding
 .menu-group{margin-top:18px;border-top:1px solid var(--line);padding-top:10px}
 .menu-head{width:100%;text-align:left;background:none;border:0;color:var(--text);font-size:16px;font-weight:700;cursor:pointer;padding:6px 2px}
 .menu-head:hover{color:var(--accent)}
-.promo-box{background:var(--panel);border-top:3px solid var(--accent);padding:12px;margin-top:24px;border-radius:4px}
+.promo-box{background:var(--panel);border:1px solid var(--line);padding:12px;margin-top:24px;border-radius:4px}
 .promo-box h3{margin:0 0 8px}
 .tabbar{display:flex;flex-wrap:wrap;gap:2px;border-bottom:2px solid var(--line);margin-bottom:0}
 .tabbar button{background:var(--panel2);color:var(--muted);border:0;border-top:3px solid transparent;padding:10px 16px;cursor:pointer;font-size:14px}
 .tabbar button.active{background:var(--panel);color:#fff;border-top-color:var(--accent)}
 .tabpane{background:var(--panel);padding:16px;border-radius:0 0 4px 4px;min-height:420px;position:relative}
 .info-btn{position:absolute;top:10px;right:12px;background:none;border:0;color:var(--red);font-size:20px;cursor:pointer;z-index:2}
-.box{background:var(--panel2);border-top:3px solid #5b6b7a;padding:14px;margin:14px 0;border-radius:4px}
+.box{background:var(--panel2);border:1px solid var(--line);padding:14px;margin:14px 0;border-radius:4px}
 .box h3{margin-top:0}
 .btn{background:#3c8dbc;color:#fff;border:0;padding:8px 16px;border-radius:4px;cursor:pointer}
 .btn:hover{filter:brightness(1.15)}
@@ -120,7 +120,7 @@ details.box summary{cursor:pointer;font-weight:700;font-size:16px}
 
 :root{--muted:#c7d2dc;--text:#f2f6f9}
 body{font-size:15px;line-height:1.45}
-.verdict{background:#1d2731;border-left:4px solid var(--accent);padding:14px 16px;margin-bottom:14px;border-radius:4px;font-size:16px}
+.verdict{background:#1d2731;border:1px solid var(--line);padding:14px 16px;margin-bottom:14px;border-radius:4px;font-size:16px}
 .journey{color:var(--muted);font-size:13px;margin-top:6px}
 .presets{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
 .preset-btn{background:#3c8dbc;color:#fff;border:0;border-radius:4px;padding:6px 10px;cursor:pointer}

@@ -237,3 +237,151 @@ test("regular season only drops the Cup final for 83-game teams", () => {
               {team:"IND",opponent:"DEN",season_phase:"regular",is_neutral_site:true}];
   assert.equal(regularSeasonOnly(intl).length,2);
 });
+
+const { teamVerdict, gameVerdict, playersVerdict, leagueVerdict, mapOldAddress,
+        presetWeights, applyQuickSliders, exampleScores, weightsSentence,
+        tileColor, stripColor, ordinal, seasonSummary, travelDirection } = require("../app.js");
+
+test("team verdict: rank bands and rest-typical reason", () => {
+  const base = { b2b:14, b2bMedian:14, threeInFour:21, threeMedian:21, tzChanges:40 };
+  assert.equal(teamVerdict({ ...base, rank:1 }),
+    "The hardest schedule in the league. Rest is typical, so travel and 40 time zone changes are what push it up.");
+  assert.match(teamVerdict({ ...base, rank:5 }), /^The 5th hardest schedule/);
+  assert.match(teamVerdict({ ...base, rank:15 }), /^A middling schedule, 15th of 30\. Rest is typical.*push it up\.$/);
+  assert.match(teamVerdict({ ...base, rank:16 }), /keep it down\.$/);
+  assert.match(teamVerdict({ ...base, rank:25 }), /^One of the easier schedules, 25th of 30\./);
+});
+test("team verdict: furthest count from its median", () => {
+  assert.match(teamVerdict({ rank:3, b2b:18, b2bMedian:14, threeInFour:21, threeMedian:21, tzChanges:30 }),
+    /It has 18 back-to-backs against a usual 14\./);
+  assert.match(teamVerdict({ rank:3, b2b:14, b2bMedian:14, threeInFour:26, threeMedian:21, tzChanges:30 }),
+    /26 lots of three games in four days against a usual 21\./);
+});
+test("game verdict: each branch", () => {
+  const base = { home:"Denver", away:"Minnesota", homeB2B:false, awayB2B:false,
+    homeRest:1, awayRest:1, homeTravelKm:0, awayTravelKm:0,
+    homeDensity:52, awayDensity:89, played:false };
+  assert.equal(gameVerdict({ ...base, homeB2B:true, awayB2B:true, awayTravelKm:1521 }),
+    "Both teams are on the second night of a back-to-back, but only Minnesota has to fly in for it. The schedule favours Denver.");
+  assert.match(gameVerdict({ ...base, awayB2B:true, homeDensity:60, awayDensity:62 }),
+    /^Minnesota is on the second night.*about even\.$/);
+  assert.match(gameVerdict({ ...base, homeRest:3, awayRest:1 }),
+    /^Denver is fresher, with 3 rest days against 1\./);
+  assert.match(gameVerdict({ ...base, awayTravelKm:900 }),
+    /^Minnesota has the long trip in, 900 km\./);
+  assert.match(gameVerdict({ ...base, homeDensity:55, awayDensity:57 }),
+    /^Even on rest and travel\. The schedule is about even\.$/);
+  assert.match(gameVerdict({ ...base, played:true, winner:"Denver", margin:19 }),
+    /Denver won by 19\.$/);
+});
+test("players verdict: out count and regular above usual week", () => {
+  assert.equal(playersVerdict({ outCount:1, top:{ name:"Jamal Murray", acute:137, usual:90, ratio:1.52 } }),
+    "One player is out. Jamal Murray has played 137 minutes in his last seven days against a usual 90, the biggest jump among the regulars.");
+  assert.equal(playersVerdict({ outCount:0, top:null }),
+    "Nobody is out on the latest report. Nobody is far above his usual week.");
+  assert.match(playersVerdict({ outCount:3, top:{ name:"A", acute:100, usual:90, ratio:1.11 } }),
+    /^3 players are out\. Nobody is far above/);
+});
+test("league verdict: conference split and gap", () => {
+  assert.match(leagueVerdict({ top10West:8, gap:6.8 }),
+    /^8 of the ten hardest schedules are in the West\. First and last are under 7 points apart/);
+  assert.match(leagueVerdict({ top10West:5, gap:9.2 }), /split five and five/);
+  assert.match(leagueVerdict({ top10West:3, gap:4.1 }), /^7 of the ten hardest schedules are in the East\./);
+});
+test("old addresses open the right screen", () => {
+  assert.deepEqual(mapOldAddress("overview"), { view:"team", tab:"trend", panel:null });
+  assert.deepEqual(mapOldAddress("schedule"), { view:"team", tab:"table", panel:null });
+  assert.deepEqual(mapOldAddress("matchup"), { view:"game", tab:null, panel:null });
+  assert.deepEqual(mapOldAddress("players"), { view:"players", tab:null, panel:null });
+  assert.deepEqual(mapOldAddress("league"), { view:"league", tab:"schedule", panel:null });
+  assert.deepEqual(mapOldAddress("settings"), { view:"team", tab:"trend", panel:"weights" });
+  assert.deepEqual(mapOldAddress("team","calendar"), { view:"team", tab:"calendar", panel:null });
+  assert.deepEqual(mapOldAddress(null,"heatmap"), { view:"league", tab:"schedule", panel:null });
+});
+test("quick sliders: at 1.0 every weight equals its preset", () => {
+  for (const name of ["Default","Travel-heavy","Rest-heavy"]) {
+    const preset = presetWeights(name);
+    assert.deepEqual(applyQuickSliders(preset, { rest:1, travel:1, zones:1, homeAway:1 }), preset);
+  }
+  const doubled = applyQuickSliders(DEFAULT_WEIGHTS,
+    { rest:2, travel:1, zones:1, homeAway:1 });
+  assert.equal(doubled.G3in4b2b, 8);   // floor 2 + (5-2)*2
+  assert.equal(doubled["1day"], 9);    // floor 1 + (5-1)*2
+  assert.equal(doubled.home, DEFAULT_WEIGHTS.home);
+  const zeroed = applyQuickSliders(DEFAULT_WEIGHTS,
+    { rest:0, travel:0, zones:0, homeAway:0 });
+  assert.equal(zeroed.Gb2b, 2); assert.equal(zeroed.home, 1);
+});
+test("density colours blend from pale at 52", () => {
+  assert.equal(tileColor(52), "rgb(240,232,216)");
+  assert.equal(tileColor(92), "rgb(222,128,106)");
+  assert.equal(tileColor(12), "rgb(132,176,199)");
+  assert.equal(stripColor(73), "rgb(179,64,42)");
+  assert.equal(stripColor(31), "rgb(36,90,122)");
+  assert.equal(ordinal(1), "1st"); assert.equal(ordinal(11), "11th");
+  assert.equal(ordinal(23), "23rd");
+});
+test("example games match handoff section 13", () => {
+  const def = exampleScores(DEFAULT_WEIGHTS, 7, 20.5).map(s => s.score);
+  assert.deepEqual(def, [30,44,52,52,67,67,78]);
+  const rest = exampleScores(presetWeights("Rest-heavy"), 7, 20.5).map(s => s.score);
+  assert.equal(rest[0], 30); assert.equal(rest[1], 52);
+  assert.equal(rest[4], 74); assert.equal(rest[6], 78);
+  assert.match(weightsSentence(exampleScores(DEFAULT_WEIGHTS, 7, 20.5)),
+    /home back-to-back scores 44 and a routine road game scores 52\. Rest counts for less/);
+});
+
+/* Denver figures, handoff section 13, against the frozen 24 Dec fixture. */
+const fs = require("node:fs"), path = require("node:path");
+const fixture = JSON.parse(fs.readFileSync(
+  path.join(__dirname, "fixture-2026-12-24.json"), "utf8"));
+const fixtureGames = fixture.rows.map(r => ({
+  team:r[0], opponent:r[1], game_date_local:r[2], is_home:!!r[3],
+  is_neutral_site:!!r[4], venue_city:r[5], venue_lat:r[6], venue_lon:r[7],
+  venue_elevation_m:r[8], score_for:r[9], score_against:r[10],
+  travel_distance_km:r[11], tz_offset_change_hours:r[12], season_phase:"regular" }));
+test("Denver 2026-27 figures (frozen 24 Dec 2026)", () => {
+  const comp = computeSeason(regularSeasonOnly(fixtureGames), DEFAULT_WEIGHTS, 7);
+  const den = comp.byTeam.DEN, sum = seasonSummary(den);
+  assert.equal(sum.games, 82);
+  assert.equal(sum.avgIndex, 55.3);
+  assert.equal(sum.b2b, 14); assert.equal(sum.threeInFour, 21);
+  assert.equal(sum.restDeficit2, 4); assert.equal(sum.travelKm, 76545);
+  const avgs = Object.keys(comp.byTeam).map(t => ({
+    t, avg: comp.byTeam[t].reduce((a,r) => a + r.index, 0) / comp.byTeam[t].length
+  })).sort((a,b) => b.avg - a.avg);
+  assert.equal(avgs[0].t, "DEN");
+  assert.equal(Math.round(avgs[avgs.length-1].avg * 10) / 10, 48.5);
+  assert.equal(Math.round(((avgs[14].avg + avgs[15].avg) / 2) * 10) / 10, 51.8);
+  const td = travelDirection(den);
+  assert.equal(td.eastGames, 19); assert.equal(td.westGames, 21);
+  const months = [...new Set(den.map(r => r.game_date_local.slice(0,7)))].map(m => {
+    const a = den.filter(r => r.game_date_local.startsWith(m));
+    return Math.round(a.reduce((s,r) => s + r.index, 0) / a.length);
+  });
+  assert.deepEqual(months, [54,50,55,53,56,61,61]);
+  assert.deepEqual(["3IN4-B2B","3IN4","B2B","1","2","3+"]
+    .map(p => den.filter(r => r.profile === p).length), [10,11,4,42,10,5]);
+  const hi = den.slice().sort((a,b) => b.movIndex - a.movIndex)[0];
+  assert.equal(hi.movIndex, 70.9); assert.equal(hi.game_date_local, "2027-04-02");
+  // Boston and San Antonio: 82 after the Cup final is left out
+  assert.equal(comp.byTeam.BOS.length, 82);
+  assert.equal(comp.byTeam.SAS.length, 82);
+});
+test("Denver at home to Minnesota, 28 Dec (frozen fixture)", () => {
+  const comp = computeSeason(regularSeasonOnly(fixtureGames), DEFAULT_WEIGHTS, 7);
+  const g = comp.byTeam.DEN.find(r => r.game_date_local === "2026-12-28");
+  const o = comp.byTeam.MIN.find(r => r.game_date_local === "2026-12-28");
+  assert.equal(g.index, 52); assert.equal(o.index, 89);
+  assert.equal(g.movIndex, 53.7); assert.equal(o.movIndex, 52.6);
+  assert.equal(g.eloBefore, 1513); assert.equal(o.eloBefore, 1535);
+  assert.equal(g.formW, 4); assert.equal(o.formW, 6);
+  assert.equal(Math.round(o.travel_distance_km), 1521);
+  assert.equal(gameDifficulty(g, null).score, 59);
+  assert.equal(gameDifficulty(o, null).score, 65);
+  assert.equal(gameDifficulty(g, 1 - 3).score, 55);
+  assert.equal(gameDifficulty(o, 3 - 1).score, 69);
+  const rest = computeSeason(regularSeasonOnly(fixtureGames),
+    presetWeights("Rest-heavy"), 7, { mn: 7, mx: 20.5 });
+  assert.equal(seasonSummary(rest.byTeam.DEN).avgIndex, 56.2);
+});

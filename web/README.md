@@ -55,7 +55,11 @@ game after the final gets one rest day after the final's city, not four
 rest days after the game before it. It is labelled Cup final wherever it
 appears. Earlier Cup games count as regular-season games and are
 labelled Cup game when the data flags them. Season travel keeps the
-kilometres into the final, because that trip really happened.
+kilometres into the final, because that trip really happened. Play-in
+games are treated the same way: labelled Play-in, left out of the
+82-game totals, rankings, Elo and form, but counted for rest, travel
+and density, so a team that came through the play-in does not look
+rested before its playoff opener.
 
 The totals are rescaled from 0 to 100 across all team-games in the season
 under whichever weights are in force, so changing the weights rescales

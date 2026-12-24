@@ -389,26 +389,38 @@ function injuryWindow(selected, rows, today) {
            capped: !!(selected && selected > today) };
 }
 
-/* NBA Cup. Group and knockout Cup games count as regular-season
-   games; the final does not. The API may flag it (is_cup_final, or
-   counts_regular false, or a cup_final phase); until it does, the
-   final is the neutral-site December game between the two teams
-   showing 83 regular games, which identifies it and nothing else
-   (international neutral-site games still count). The final stays
-   in the list, marked counts_regular false, so rest, travel and
-   density count it while the 82-game totals leave it out. */
+/* Games that are real but not regular season: the NBA Cup final
+   and play-in games. Group and knockout Cup games count as
+   regular-season games; the final and play-in games do not. The
+   API flags them by season_phase (cup_final / play_in); for old
+   cached data without phases, the Cup final is the neutral-site
+   December game between the two teams showing 83 regular games
+   (international neutral-site games still count). Both stay in
+   the list, marked counts_regular false, so rest, travel and
+   density count them while the 82-game totals leave them out. */
 function cupLabel(g) {
   if (!g) return null;
+  if (g.is_play_in || g.season_phase === "play_in") return "Play-in";
   if (g.is_cup_final || g.cup_final) return "Cup final";
   if (g.is_cup_game || g.cup_game || g.is_cup) return "Cup game";
   return null;
 }
 function countsRegular(g) {
-  return !(g && (g.is_cup_final || g.cup_final ||
+  return !(g && (g.is_cup_final || g.cup_final || g.is_play_in ||
+    g.season_phase === "play_in" || g.season_phase === "cup_final" ||
     g.counts_regular === false || g.counts_as_regular === false));
 }
+/* " plus the Cup final", " plus 2 play-in games", or both. */
+function extraGamesLabel(rows) {
+  var cup = rows.some(function (r) { return r.is_cup_final; });
+  var pi = rows.filter(function (r) { return r.is_play_in; }).length;
+  var parts = [];
+  if (cup) parts.push("the Cup final");
+  if (pi) parts.push(pi + " play-in game" + (pi === 1 ? "" : "s"));
+  return parts.length ? " plus " + parts.join(" and ") : "";
+}
 function regularSeasonOnly(games){
-  var phases = { regular:1, cup:1, nba_cup:1, cup_final:1 };
+  var phases = { regular:1, cup:1, nba_cup:1, cup_final:1, play_in:1 };
   var regular=(games||[]).filter(function(g){
     return !g.season_phase || phases[g.season_phase];
   }).map(function(g){
@@ -422,12 +434,14 @@ function regularSeasonOnly(games){
       /cup final/i.test(label));
     r.is_cup_game = !!(r.is_cup_game || r.cup_game || r.is_cup ||
       r.is_cup_final || /cup/i.test(label));
-    r.counts_regular = !r.is_cup_final;
+    r.is_play_in = !!(r.is_play_in || r.play_in ||
+      r.season_phase === "play_in" || /play-?in/i.test(label));
+    r.counts_regular = !(r.is_cup_final || r.is_play_in);
     return r;
   });
   var counts={}; regular.forEach(function(g){counts[g.team]=(counts[g.team]||0)+1;});
   regular.forEach(function(g){
-    if (g.is_cup_final) return;
+    if (g.is_cup_final || g.is_play_in) return;
     var month = String(g.game_date_local || "").slice(5,7);
     if (g.is_neutral_site && counts[g.team]>82 && counts[g.opponent]>82 &&
         (!month || month === "12")) {
@@ -753,7 +767,7 @@ if (typeof module !== "undefined" && module.exports) {
     annotateEloForm, gameDifficulty, injuryWindow, regularSeasonOnly,
     nextGame, defaultGameDate, splitAvailability, availabilityAnchor,
     filterLogsToSchedule, twoPoint, PROFILE_LABEL,
-    cupLabel, countsRegular, cleanPlace, venueLabel,
+    cupLabel, countsRegular, extraGamesLabel, cleanPlace, venueLabel,
     statusLabel, availabilityWeight, availabilityTotal, documentTitle,
     CONFERENCE, ordinal, densityBlend, tileColor, stripColor,
     teamVerdict, gameVerdict, playersVerdict, leagueVerdict,
@@ -1325,6 +1339,7 @@ var GLOSSARY = [
   ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
   ["Availability","Players listed Out, Doubtful or Questionable on the newest official report; day-to-day (DTD) in the feed is shown as Questionable. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],
   ["NBA Cup final","The Cup final does not count in the 82-game totals, rankings, Elo or form, but it is a real game, so rest, travel and density count it. Earlier Cup games count as regular-season games and are labelled Cup game."],
+  ["Play-in","Play-in games do not count in the 82-game totals, rankings, Elo or form, but rest, travel and density count them, so a team that came through the play-in does not look rested before its playoff opener."],
   ["Travel","Venue to venue distance into the game, not the actual flight routing. Trips east and west count games where the time zone shifted that way."],
   ["Altitude","Venue elevation in metres. Denver, at about 1,600 m, is the only regular venue above 1,500 m."],
   ["Weights","How much each factor counts towards density. Presets are Default, Travel-heavy and Rest-heavy; quick sliders move whole groups; fine-tune has all 25 settings. Changing weights rescales every game, so figures are not comparable across settings."]
@@ -1358,9 +1373,9 @@ function openAbout() {
     "facts. There is no injury-risk score and no win probability.</p>" +
     "<p>Schedule, travel and injury data come from airball and airball_api, the same " +
     "engine behind the Road Trip Report. Density profiles come from each team's own " +
-    "game dates; a season opener counts as 3+ rest days. The NBA Cup final is " +
-    "left out of the 82-game totals and rankings, but rest, travel and density " +
-    "count it, because the teams still played it.</p>" +
+    "game dates; a season opener counts as 3+ rest days. The NBA Cup final and " +
+    "play-in games are left out of the 82-game totals and rankings, but rest, " +
+    "travel and density count them, because the teams still played them.</p>" +
     '<p><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> · ' +
     '<a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> · ' +
     '<a href="https://josedv82.github.io/road-trip-report/" target="_blank" rel="noopener">Road Trip Report</a> · ' +
@@ -1859,7 +1874,7 @@ function calendarHtml(rows) {
         '"><small>' + new Date(ms).getUTCDate() + "</small><strong>" +
         (r.is_home ? "" : "at ") + esc(r.opponent) + "</strong><span>" + r.index +
         (b2b ? " B2B" : "") + "</span>" +
-        (cupLabel(r) ? '<span class="cal-cup">Cup</span>' : "") +
+        (cupLabel(r) ? '<span class="cal-cup">' + esc(cupLabel(r) === "Play-in" ? "Play-in" : "Cup") + "</span>" : "") +
         "</button>";
     }
   }
@@ -1907,8 +1922,7 @@ function scheduleTableHtml(rows) {
     segHtml("table-filter", [["All","All"],["Upcoming","Upcoming"],
       ["Back-to-backs","Back-to-backs"],["74 and up","74 and up"]], state.tableFilter) +
     '<span class="muted">' + shown.filter(countsRegular).length + " games" +
-    (shown.some(function (r) { return !countsRegular(r); })
-      ? " plus the Cup final" : "") + "</span></div>";
+    extraGamesLabel(shown) + "</span></div>";
   h += '<div class="table-wrap tall"><table class="data schedule-table"><thead><tr>' +
     th("date","Date") + "<th>Game</th><th>Result</th><th>Rest</th><th>Their rest</th>" +
     th("difficulty","Difficulty") + th("index","Density") + th("movIndex","Average") +
@@ -2177,8 +2191,7 @@ function renderTeam(el) {
           state.month.slice(0, 4) + ", day by day" : "The season, day by day")
       : (state.month ? "Games in " + monthName(parseDate(state.month + "-01"))
           : "All " + rows.filter(countsRegular).length + " games" +
-            (rows.some(function (r) { return !countsRegular(r); })
-              ? " plus the Cup final" : ""));
+            extraGamesLabel(rows));
   h += '<section class="card season-card"><div class="block-head"><h3>' +
     esc(seasonTitle) + " " + infoBtn("Density", "density") + "</h3>" +
     segHtml("team-tab", [["trend","Trend"],["calendar","Calendar"],["table","Table"]],
@@ -2616,7 +2629,10 @@ function renderGame(el) {
     (cupLabel(g) === "Cup final"
       ? ". NBA Cup final: left out of the 82-game totals and rankings, " +
         "but rest, travel and density count it"
-      : cupLabel(g) ? ". NBA Cup game" : "") +
+      : cupLabel(g) === "Play-in"
+        ? ". Play-in game: left out of the 82-game totals and rankings, " +
+          "but rest, travel and density count it"
+        : cupLabel(g) ? ". NBA Cup game" : "") +
     (played ? "" : g._ms < parseDate(todayIso()) ? ". Result pending." : "") +
     ".</p></div>" +
     '<div class="title-actions"><button type="button" class="btn btn-ghost" id="watch-btn">' +
@@ -3284,7 +3300,8 @@ function leagueScheduleHtml() {
   }).join("");
   return h + "</tbody></table></div>" +
     '<p class="note">One cell per game from game ' + state.rolling +
-    ", plus the Cup final for the two finalists. " +
+    ", plus the Cup final for the two finalists and play-in games " +
+    "for the teams that played them. " +
     (state.whose === "face"
       ? "Ranked by the opponents' " + state.rolling +
         "-game density shown in the Opponents' density column. "

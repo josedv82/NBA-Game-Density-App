@@ -36,8 +36,9 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
 - **League** — where a team stands against everyone else: schedule
   density with a strip for every team, rest patterns, travel with a map,
   player loads across all 30 teams, and a Model view: how often the win
-  chance is right, whether 65% really means 65%, and what the model
-  learns from.
+  chance is right, whether 65% really means 65%, what the model learns
+  from, and a plain-terms card saying what type of model it is, what
+  it predicts and what goes into it.
 
 The **Weights** button opens a panel over any screen. It shows what a hard
 game looks like under the current weights, three presets (Default,
@@ -151,6 +152,7 @@ each screen, the Weights examples, old-link handling, and Denver's
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
   — the win-chance model behind the Game card and League Model view.
 - [NBA Game Density App](https://github.com/josedv82/NBA-Game-Density-App)
-  — the original Shiny app this page follows. The old Road Trip Report
-  and prediction sites now forward here: Next stretch is the road-trip
-  view, and League, Model is the predictions' new home.
+  — this repo. The old Road Trip Report and prediction sites now
+  forward here: Next stretch is the road-trip view, and League, Model
+  is the predictions' new home. Jose Fernandez on X:
+  [@the_hidden_game](https://x.com/the_hidden_game).

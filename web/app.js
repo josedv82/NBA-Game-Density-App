@@ -2369,6 +2369,19 @@ function loadModelCard() {
           Math.max(1, (100 * v.auc - 50) * 2) + '%"></i></span><strong>' + fmt(100 * v.auc) + "</strong></div>";
       }).join("") + '<p class="model-point">On its own, the schedule is close to a coin flip. ' +
       "It matters for how tired a team is, but it rarely decides who wins.</p></section></div>";
+    h += '<section class="card"><h3>The model, in plain terms</h3>' +
+      '<p><strong>Type:</strong> XGBoost, a gradient-boosted decision-tree model. ' +
+      'It learns from past games which combinations of facts tended to go with a home win.</p>' +
+      '<p><strong>Predicts:</strong> the home team\'s chance of winning, shown as win chance for both ' +
+      'teams adding to 100. Only each team\'s next game and games already played; never a later game. ' +
+      'Once a game starts, its number is frozen.</p>' +
+      '<p><strong>Inputs, all known before tip-off:</strong> team strength (model Elo carried over ' +
+      'from last season, win percentage, recent form and scoring margin), who is listed out and how ' +
+      'many minutes they usually play, and the schedule for both teams: rest, travel, time-zone shift, ' +
+      'games in the previous 7 and 14 days, back-to-backs, 3-in-4 and 4-in-6, altitude and neutral site.</p>' +
+      '<p><strong>Does not use:</strong> betting lines, player tracking, or anything from the game itself. ' +
+      'The arrows on the Game screen are SHAP values: how much each of the 12 largest factors pushed ' +
+      'this game\'s chance up or down.</p></section>';
     h += '<section class="card"><h3>How it works</h3><p>The model has studied every game from ' +
       esc(c.train) + ". For each new game it looks at team strength, who is listed out and the schedule, and gives " +
       "a win chance for each team's next game only. It updates three times a day. It does not know about trades until results show them, or about " +

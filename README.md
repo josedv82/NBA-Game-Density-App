@@ -63,6 +63,8 @@ game-log data.
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier) — the win-chance model; its predictions now show in this app, and its old site forwards to League, Model
 - [Road Trip Report](https://github.com/josedv82/road-trip-report) — retired as a separate app; it forwards to Team, Next stretch in this app
 
+Jose Fernandez on X: [@the_hidden_game](https://x.com/the_hidden_game).
+
 ## Licence
 
 MIT. See [LICENSE](LICENSE).

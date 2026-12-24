@@ -153,7 +153,8 @@ function computeSeason(games, weights, rolling) {
     r.outcome = (r.score_for == null || r.score_against == null) ? null
       : (+r.score_for > +r.score_against ? "W" : "L");
   });
-  return { rows: rows, byTeam: byTeam };
+  var eloState=annotateEloForm(rows);
+  return { rows: rows, byTeam: byTeam, elo: eloState.elo };
 }
 
 /* Player Load (AUDIT §5.3): RestIndex × minutes, min-max normalised
@@ -230,6 +231,39 @@ function calendarWeeks(rows) {
   return weeks;
 }
 
+/* Elo + form, prior games only (no leakage). K=10, home +40,
+   matching the schedule model. Ratings start 1500 each season. */
+function annotateEloForm(rows){
+  var elo={}, history={};
+  var games=rows.filter(function(r){return r.is_home;})
+    .sort(function(a,b){return a._ms-b._ms;});
+  var byKey={};
+  rows.forEach(function(r){byKey[r.game_date_local+"|"+r.team+"|"+r.opponent]=r;});
+  games.forEach(function(g){
+    var h=g.team,a=g.opponent;
+    if(elo[h]==null)elo[h]=1500; if(elo[a]==null)elo[a]=1500;
+    [h,a].forEach(function(t){ if(!history[t])history[t]=[]; });
+    function stamp(row,team,opp){
+      row.eloBefore=Math.round(elo[team]); row.oppEloBefore=Math.round(elo[opp]);
+      row.eloDiff=row.eloBefore-row.oppEloBefore;
+      var last=history[team].slice(-10);
+      row.formW=last.filter(function(x){return x==="W";}).length;
+      row.formL=last.length-row.formW;
+      row.winPctBefore=history[team].length?
+        Math.round(1000*history[team].filter(function(x){return x==="W";}).length/history[team].length)/1000:null;
+    }
+    stamp(g,h,a);
+    var away=byKey[g.game_date_local+"|"+a+"|"+h]; if(away)stamp(away,a,h);
+    if(g.score_for!=null&&g.score_against!=null){
+      var expH=1/(1+Math.pow(10,-((elo[h]+40)-elo[a])/400));
+      var resH=+g.score_for>+g.score_against?1:0;
+      elo[h]+=10*(resH-expH); elo[a]+=10*((1-resH)-(1-expH));
+      history[h].push(resH?"W":"L"); history[a].push(resH?"L":"W");
+    }
+  });
+  return {elo:elo,history:history};
+}
+
 /* Load analysis (factual exposure, no risk probability). */
 function loadMetrics(logs, teamRowsList) {
   var byDate={}; (teamRowsList||[]).forEach(function(r){byDate[r.game_date_local]=r;});
@@ -275,7 +309,7 @@ function returnRamp(logs, returnMs){
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp };
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm };
 }
 
 /* ---------- browser app ---------- */
@@ -804,7 +838,9 @@ function teamColumn(g, isSelected) {
   return "<div>" +
     '<img class="team-logo" src="' + logoUrl(tri) + '" alt="' + esc(name) +
       ' logo" onerror="this.style.visibility=\'hidden\'">' +
-    "<div>Win %: " + winPct(tri, g._ms) + "</div>" +
+    "<div>Win % before: " + (isSelected?fmt(g.winPctBefore,3):fmt((oppRow(g)||{}).winPctBefore,3)) + "</div>" +
+    "<div>Elo: <strong>" + fmt(isSelected?g.eloBefore:g.oppEloBefore) + "</strong> · Last 10: " +
+      (isSelected?g.formW+"–"+g.formL:((oppRow(g)||{}).formW||0)+"–"+((oppRow(g)||{}).formL||0)) + "</div>" +
     "<h1>" + esc(name) + "</h1>" +
     '<div class="' + (home ? "loc-home" : "loc-away") + '">' +
       (home ? "Home" : "Away") + "</div>" +
@@ -954,6 +990,10 @@ function opponentCompare(g){
   return '<div class="box compare-box"><h3>Opponent side by side — '+esc(g.game_date_local)+'</h3>'+
    '<button type="button" id="watch-btn" class="preset-btn">'+(watched?"★ Watching "+esc(state.team)+" — remove":"☆ Watch "+esc(state.team))+'</button>'+
    '<div class="table-wrap"><table class="data compare"><thead><tr><th></th><th>'+esc(TEAM_NAME[g.team])+'</th><th>'+esc(TEAM_NAME[g.opponent]||g.opponent)+'</th></tr></thead><tbody>'+
+   row("Elo before",fmt(g.eloBefore),fmt(o.eloBefore))+
+   row("Elo difference",fmt(g.eloDiff),fmt(o.eloDiff))+
+   row("Form last 10",g.formW+"–"+g.formL,o.formW+"–"+o.formL)+
+   row("Win % before",fmt(g.winPctBefore,3),fmt(o.winPctBefore,3))+
    row("Rest days",fmt(g.restDays),fmt(o.restDays))+
    row("Rest difference",fmt(g.restDays!=null&&o.restDays!=null?g.restDays-o.restDays:null),fmt(o.restDays!=null&&g.restDays!=null?o.restDays-g.restDays:null))+
    row("Density profile",profileChip(g.profile),profileChip(o.profile))+
@@ -1676,7 +1716,7 @@ function renderVerdict() {
   el.classList.remove("hidden");
   el.innerHTML = "<strong>"+esc(TEAM_NAME[state.team])+" "+seasonLabel(state.season)+"</strong>"+
    " · Density index "+fmt(lr.avg,1)+" — <strong>"+lr.rank+" of "+lr.of+" hardest</strong> ("+lr.pct+"th percentile easier)"+
-   " · "+b2b+" back-to-backs · Record "+wins+"–"+losses+
+   " · Elo "+fmt(state.computed.elo[state.team])+" · "+b2b+" back-to-backs · Record "+wins+"–"+losses+
    (hardest? " · Hardest game: "+esc(hardest.game_date_local)+" vs "+esc(hardest.opponent)+" (index "+fmt(hardest.index)+")" : "")+
    '<div class="journey">Team &amp; season → verdict → Game Card → Players &amp; Injuries → Density detail</div>';
   var oc=$("tab-outcome");

@@ -119,10 +119,10 @@ test("player load = RestIndex x minutes, normalised 0-100", () => {
     { player_id: "3", player: "C", game_date: "2026-01-01", minutes: 10, player_rest_days: 5 }
   ];
   annotatePlayerLoads(logs);
-  // raw: 200, 70, 10 -> normalised 100, round(60/190,2)*100=32, 0
-  assert.equal(logs[0].load, 100);
-  assert.equal(logs[1].load, 32);
-  assert.equal(logs[2].load, 0);
+  // fixed scale raw/240: 200, 70, 10 -> 83.3, 29.2, 4.2 (never shifts with loaded teams)
+  assert.equal(logs[0].load, 83.3);
+  assert.equal(logs[1].load, 29.2);
+  assert.equal(logs[2].load, 4.2);
 });
 test("player rest derived from previous appearance when absent", () => {
   const logs = [
@@ -132,7 +132,7 @@ test("player rest derived from previous appearance when absent", () => {
   ];
   annotatePlayerLoads(logs);
   assert.equal(logs[1].player_rest_days, 0);
-  assert.equal(logs[1].load, 100); // 5 x 30 is the max raw load
+  assert.equal(logs[1].load, 62.5); // 5 x 30 / 240 fixed scale
 });
 
 const { injuryWindow } = require("../app.js");
@@ -147,4 +147,47 @@ test("injury window: past selected game unchanged", () => {
   const rows=[{game_date_local:"2026-12-23",outcome:"W",score_for:110}];
   const w=injuryWindow("2026-11-23",rows,"2026-12-24");
   assert.equal(w.to,"2026-11-23"); assert.equal(w.capped,false);
+});
+
+const { gameDifficulty, regularSeasonOnly, nextGame, defaultGameDate, splitAvailability } = require("../app.js");
+test("altitude: home team at altitude gets no penalty, visitor does", () => {
+  const base={eloDiff:0,oppEloBefore:1500,eloBefore:1500,formW:5,oppFormW:5,restDays:1,oppRestDays:1,travel_distance_km:0,profile:"1",venue_elevation_m:1609};
+  const home=gameDifficulty({...base,is_home:true},null);
+  const away=gameDifficulty({...base,is_home:false},null);
+  const altHome=home.factors.find(f=>f.label.startsWith("Altitude"));
+  const altAway=away.factors.find(f=>f.label.startsWith("Altitude"));
+  assert.equal(altHome.value,0); assert.equal(altAway.value,5);
+});
+test("opener: travel from home city counts", () => {
+  const games=[
+    {game_date_local:"2026-10-23",team:"DEN",opponent:"OKC",is_home:false,venue_city:"Oklahoma City",venue_lat:35.46,venue_lon:-97.51,venue_elevation_m:360,score_for:100,score_against:110},
+    {game_date_local:"2026-10-25",team:"DEN",opponent:"PHX",is_home:true,venue_city:"Denver",venue_lat:39.74,venue_lon:-105.0,venue_elevation_m:1609,score_for:110,score_against:100},
+    {game_date_local:"2026-10-23",team:"OKC",opponent:"DEN",is_home:true,venue_city:"Oklahoma City",venue_lat:35.46,venue_lon:-97.51,venue_elevation_m:360,score_for:110,score_against:100},
+    {game_date_local:"2026-10-25",team:"PHX",opponent:"DEN",is_home:false,venue_city:"Denver",venue_lat:39.74,venue_lon:-105.0,venue_elevation_m:1609,score_for:100,score_against:110}
+  ];
+  const out=computeSeason(games,DEFAULT_WEIGHTS,7);
+  const opener=out.byTeam.DEN[0];
+  assert.equal(opener.travelled,true);
+  assert.ok(opener.travel_distance_km>700, "Denver to Oklahoma City estimated");
+  assert.equal(opener.prevCity,"Denver");
+});
+test("finished season: no next game, default is last game", () => {
+  const rows=[{_ms:parseDate("2026-01-10"),game_date_local:"2026-01-10",outcome:"W"},
+              {_ms:parseDate("2026-01-20"),game_date_local:"2026-01-20",outcome:null,tipoff_utc:"2026-01-20T00:00:00Z"}];
+  const now=parseDate("2026-12-24");
+  assert.equal(nextGame(rows,now),null);
+  assert.equal(defaultGameDate(rows,now),"2026-01-20");
+});
+test("next game uses tip-off, not yesterday no-result", () => {
+  const rows=[{_ms:parseDate("2026-12-23"),game_date_local:"2026-12-23",outcome:null,tipoff_utc:"2026-12-23T02:00:00Z"},
+              {_ms:parseDate("2026-12-26"),game_date_local:"2026-12-26",outcome:null,tipoff_utc:"2026-12-26T02:00:00Z"}];
+  assert.equal(nextGame(rows,Date.parse("2026-12-24T12:00:00Z")).game_date_local,"2026-12-26");
+});
+test("regular season only filters playoffs", () => {
+  assert.equal(regularSeasonOnly([{season_phase:"regular"},{season_phase:"playoffs"},{}]).length,2);
+});
+test("availability split current vs recent", () => {
+  const groups=[{player:"A",latest:{status:"Out",last:"2026-12-23"}},{player:"B",latest:{status:"Out",last:"2026-11-30"}}];
+  const split=splitAvailability(groups,parseDate("2026-12-24"));
+  assert.equal(split.current.length,1); assert.equal(split.recent.length,1);
 });

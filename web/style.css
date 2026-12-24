@@ -459,3 +459,23 @@ table.heat td{height:18px}
 .diverge-left,.diverge-right{background:#efe7d7;border-radius:999px;height:14px;overflow:hidden}
 .diverge-left i,.diverge-right i{height:14px}
 @media(max-width:760px){table.heat col.heat-name{width:104px}table.heat th{font-size:10px}}
+
+/* UX review Dec 2026 */
+.cal-b2b{outline:2px solid #17202a;outline-offset:-2px}
+.lg-low{background:#245a7a}.lg-mid{background:#e2e6e8}.lg-high{background:#d64533}
+.p-B2B{background:#b85c14;color:#fff}.p-3IN4,.p-3IN4-B2B{background:#8a2a1c;color:#fff}
+.preset-btn.active{background:var(--ink);color:#fff}
+.game-nav{display:flex;gap:8px;align-items:end}
+.dash-grid,.kpi-grid{gap:16px}
+.box{margin-bottom:16px}
+table.data thead th{position:sticky;top:64px;background:var(--paper2);z-index:3;cursor:pointer}
+html{overflow-x:clip}body{overflow-x:clip}
+#controlbar-toggle{font-size:inherit}
+@media(max-width:760px){
+ .header-links a,.header-links #about-btn{display:none}
+ .brand{font-size:17px}
+ #content{padding:14px 10px}
+ table.data{font-size:12px}
+ table.data th,table.data td{padding:6px 4px}
+ .game-nav{flex-wrap:wrap}
+}

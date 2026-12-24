@@ -2025,6 +2025,7 @@ function renderOverview() {
     return {tri:t[0], avg: rr.length? rr.reduce(function(a,r){return a+(r.index||0);},0)/rr.length : null}; })
     .filter(function(x){return x.avg!=null;}).sort(function(a,b){return a.avg-b.avg;});
   var ranked=avgsAll.slice().sort(function(a,b){return b.avg-a.avg;});
+  var median=avgsAll.length?(avgsAll.length%2?avgsAll[(avgsAll.length-1)/2].avg:(avgsAll[avgsAll.length/2-1].avg+avgsAll[avgsAll.length/2].avg)/2):null;
   var lo=ranked[ranked.length-1].avg, hi=ranked[0].avg, span=Math.max(1,hi-lo);
   var strip='<div class="rank-bars" role="img" aria-label="All 30 teams ranked hardest to easiest schedule">'+
     ranked.map(function(x,i){ var sel=x.tri===state.team;

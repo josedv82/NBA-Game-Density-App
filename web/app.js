@@ -16,6 +16,7 @@ var TEAMS = [
   ["TOR","Toronto Raptors"],["UTA","Utah Jazz"],["WAS","Washington Wizards"]
 ];
 var TEAM_NAME = {}; TEAMS.forEach(function (t) { TEAM_NAME[t[0]] = t[1]; });
+var TEAM_COLOR={ATL:"#c8102e",BOS:"#007a33",BKN:"#222222",CHA:"#00788c",CHI:"#ce1148",CLE:"#860038",DAL:"#00538c",DEN:"#0e2240",DET:"#c8102e",GSW:"#1d428a",HOU:"#ce1148",IND:"#002d62",LAC:"#c8102e",LAL:"#552583",MEM:"#5d76a9",MIA:"#98002e",MIL:"#00471b",MIN:"#0c2340",NOP:"#0c2340",NYK:"#f58426",OKC:"#007ac1",ORL:"#0077c0",PHI:"#006bb6",PHX:"#e56020",POR:"#e03a3e",SAC:"#5a2d81",SAS:"#222222",TOR:"#ce1148",UTA:"#002b5c",WAS:"#002b5c"};
 var ESPN_LOGO = { GSW:"gs", NOP:"no", NYK:"ny", SAS:"sa", UTA:"utah", WAS:"wsh" };
 function logoUrl(tri) {
   return "https://a.espncdn.com/i/teamlogos/nba/500/" +
@@ -848,14 +849,16 @@ function renderDailyGames() {
     el.innerHTML = h + '<p class="muted">No other games are played on this date</p>';
     return;
   }
-  h += '<table class="data"><thead><tr><th> Rest</th><th>Game</th><th>Rest </th></tr></thead><tbody>';
+  h += '<ul class="daily-list">';
   rows.forEach(function (r) {
-    h += "<tr><td>" + profileChip(r.profile) + "</td><td>" +
-      esc(nickname(r.team_name || TEAM_NAME[r.team])) + " vs " +
-      esc(nickname(r.opponent_name || TEAM_NAME[r.opponent] || r.opponent)) +
-      "</td><td>" + profileChip(r.oppProfile) + "</td></tr>";
+    h += '<li><button type="button" data-daily="' + esc(r.team) + '" title="Open ' + esc(TEAM_NAME[r.team]) + '">' +
+      profileChip(r.profile) + '<span>' + esc(nickname(r.team_name || TEAM_NAME[r.team])) + " vs " +
+      esc(nickname(r.opponent_name || TEAM_NAME[r.opponent] || r.opponent)) + '</span>' + profileChip(r.oppProfile) + "</button></li>";
   });
-  el.innerHTML = h + "</tbody></table>";
+  el.innerHTML = h + "</ul>";
+  el.querySelectorAll("[data-daily]").forEach(function(b){ b.addEventListener("click",function(){
+    state.team=b.getAttribute("data-daily"); var sel=$("team-filter"); if(sel)sel.value=state.team;
+    syncURL(); recompute(); renderAll(); showView("matchup"); }); });
 }
 
 /* ---------- Game Card ---------- */
@@ -1129,7 +1132,7 @@ function calendarHtml(){
       if(!d.game) return '<td class="cal-empty" title="'+d.date+'"></td>';
       var r=d.game;
       return '<td><button type="button" class="cal-game" data-cal-date="'+r.game_date_local+'" style="'+indexColor(r.index)+
-       '" title="'+r.game_date_local+' '+(r.is_home?"vs":"@")+' '+esc(r.opponent)+' · '+esc(r.profile)+' · index '+fmt(r.index)+'">'+esc(r.opponent)+'</button></td>';
+       '" title="'+r.game_date_local+' '+(r.is_home?"vs":"@")+' '+esc(r.opponent)+' · '+esc(r.profile)+' · index '+fmt(r.index)+'">'+esc(r.opponent)+(r.profile==='B2B'||r.profile==='3IN4-B2B'?' ●':'')+(r.is_home?'':' ✈')+'</button></td>';
     }).join("")+'</tr>';
   });
   return h+'</tbody></table></div></div>';
@@ -1825,6 +1828,11 @@ function renderInjuries(holder) {
         " <span class='muted'>"+esc(e.first_seen||e.FirstSeen||e.date||"")+" → "+esc(e.last_seen||e.LastSeen||"")+"</span></li>";}).join("")+"</ul>";
    }).catch(function(e){ holder.innerHTML="<h3>Availability</h3><p class='muted'>Injury listings unavailable: "+esc(e.message)+"</p>"; });
 }
+function exportSvgPng(svg,name){ if(!svg)return; var xml=new XMLSerializer().serializeToString(svg);
+ var img=new Image(); img.onload=function(){ var c=document.createElement("canvas"); c.width=1440;c.height=300;
+  var x=c.getContext("2d"); x.fillStyle="#fffdf8"; x.fillRect(0,0,c.width,c.height); x.drawImage(img,0,0,c.width,c.height);
+  var a=document.createElement("a"); a.download=name; a.href=c.toDataURL("image/png"); a.click(); };
+ img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(xml); }
 /* ---------- Overview dashboard ---------- */
 function renderOverview() {
   var el = $("overview-body"); if (!el || !state.computed) return;
@@ -1902,7 +1910,55 @@ function renderOverview() {
         '</strong><span>' + l[2] + '</span></button>';
     }).join("") + '</div></div>';
 
+
+  /* --- centrepiece: hero, league strip, timeline, calendar, insights --- */
+  var color = TEAM_COLOR[state.team] || "#b3402a";
+  var avgsAll = TEAMS.map(function(t){ var rr=teamRows(t[0]);
+    return {tri:t[0], avg: rr.length? rr.reduce(function(a,r){return a+(r.index||0);},0)/rr.length : null}; })
+    .filter(function(x){return x.avg!=null;}).sort(function(a,b){return a.avg-b.avg;});
+  var lo=Math.min.apply(null,avgsAll.map(function(x){return x.avg;}).concat([0]));
+  var hi=Math.max.apply(null,avgsAll.map(function(x){return x.avg;}).concat([1]));
+  var median=avgsAll.length?avgsAll[Math.floor(avgsAll.length/2)].avg:0;
+  var strip='<svg id="league-strip" class="chart-svg" viewBox="0 0 720 92" role="img" aria-label="League density distribution">'+
+    '<line x1="36" y1="52" x2="684" y2="52" stroke="#cbbfa9" stroke-width="2"/>'+
+    avgsAll.map(function(x,i){ var cx=36+648*(x.avg-lo)/((hi-lo)||1);
+      var cy=52+((i%3)-1)*13; var sel=x.tri===state.team;
+      return '<circle cx="'+cx.toFixed(1)+'" cy="'+cy+'" r="'+(sel?9:5)+'" fill="'+(sel?color:"#8a948e")+'" opacity="'+(sel?1:.65)+'"><title>'+esc(TEAM_NAME[x.tri])+' · index '+fmt(x.avg,1)+'</title></circle>'+
+        (sel?'<text x="'+cx.toFixed(1)+'" y="18" text-anchor="middle" class="svg-label">'+esc(x.tri)+' '+fmt(x.avg,1)+'</text>':''); }).join("")+
+    '<text x="36" y="86" class="svg-small">Easier</text><text x="684" y="86" text-anchor="end" class="svg-small">Harder</text>'+
+    '<text x="'+(36+648*(median-lo)/((hi-lo)||1)).toFixed(1)+'" y="86" text-anchor="middle" class="svg-small">Median '+fmt(median,1)+'</text></svg>';
+  var maxI=Math.max.apply(null,rows.map(function(r){return r.index||0;}).concat([1]));
+  var pts=rows.map(function(r,i){ return (36+648*i/Math.max(1,rows.length-1)).toFixed(1)+","+(118-92*(r.index||0)/maxI).toFixed(1); }).join(" ");
+  var timeline='<svg id="density-timeline" class="chart-svg" viewBox="0 0 720 150" role="img" aria-label="Density index across the season">'+
+    '<line x1="36" y1="118" x2="684" y2="118" stroke="#cbbfa9"/>'+
+    '<polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="2.5"/>'+
+    rows.map(function(r,i){ if((r.index||0)<maxI*0.82) return "";
+      var cx=36+648*i/Math.max(1,rows.length-1), cy=118-92*(r.index||0)/maxI;
+      return '<circle cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" r="5" fill="#b3402a"><title>'+esc(r.game_date_local)+' '+(r.is_home?"vs":"@")+' '+esc(r.opponent)+' · index '+fmt(r.index)+'</title></circle>'; }).join("")+
+    '<text x="36" y="142" class="svg-small">'+esc(rows[0].game_date_local)+'</text>'+
+    '<text x="684" y="142" text-anchor="end" class="svg-small">'+esc(rows[rows.length-1].game_date_local)+'</text></svg>';
+  var pinch=rows.filter(function(r){return r.restDiff!=null&&r.restDiff<=-2;});
+  var hero='<div class="hero" style="--team:'+color+'"><img class="hero-logo" src="'+logoUrl(state.team)+'" alt="" onerror="this.style.visibility=\'hidden\'">'+
+    '<div class="hero-main"><div class="hero-name">'+esc(TEAM_NAME[state.team])+'</div>'+
+    '<div class="hero-sub">'+seasonLabel(state.season)+' · '+sum.wins+'–'+sum.losses+' · Elo '+fmt(state.computed.elo[state.team])+
+    ' · density '+fmt(lr.avg,1)+' ('+lr.rank+' of '+lr.of+' hardest, median '+fmt(median,1)+')</div>'+
+    (next?'<button type="button" class="hero-next" data-open-game="'+next.game_date_local+'">Next: '+esc(next.game_date_local)+' '+(next.is_home?"vs":"at")+' '+esc(next.opponent_name||TEAM_NAME[next.opponent])+' · difficulty '+fmt(next.difficulty)+' →</button>':"")+
+    '</div><div class="hero-actions"><button type="button" class="btn" id="share-link">Copy link</button>'+
+    '<button type="button" class="btn btn-ghost" id="export-chart">Export chart PNG</button></div></div>';
+  var insights='<div class="insights">'+
+    '<button type="button" data-insight="hardest" title="Open the hardest game"><strong>Hardest game</strong><span>'+esc(hardest[0].game_date_local)+' vs '+esc(hardest[0].opponent)+' · index '+fmt(hardest[0].index)+'</span></button>'+
+    '<button type="button" data-insight="pinch" title="See rest-deficit games in the calendar"><strong>'+pinch.length+' rest deficits</strong><span>2+ days less rest than opponent</span></button>'+
+    '<button type="button" data-insight="league" title="Compare with all 30 teams"><strong>'+lr.rank+' of '+lr.of+' hardest</strong><span>League density rank</span></button>'+
+    '<button type="button" data-insight="players" title="Minutes, load and availability"><strong>Players &amp; availability</strong><span>Who carries the load</span></button></div>';
+  h = hero + insights +
+    '<div class="box"><h3>Where this schedule sits in the league</h3><p class="muted">Every dot is a team. Hover for names. Right is harder.</p>'+strip+'</div>'+
+    '<div class="box"><h3>Density across the season</h3><p class="muted">Index per game, in date order. Red dots are the pinch points.</p>'+timeline+'</div>' +
+    calendarHtml() + h;
   el.innerHTML = h;
+  el.querySelectorAll("[data-cal-date]").forEach(function(b){b.addEventListener("click",function(){state.date=b.getAttribute("data-cal-date");renderGameCard();renderDailyGames();showView("matchup");});});
+  el.querySelectorAll("[data-insight]").forEach(function(b){b.addEventListener("click",function(){var k=b.getAttribute("data-insight"); if(k==="hardest"){state.date=hardest[0].game_date_local;renderGameCard();showView("matchup");} else if(k==="pinch")showView("schedule"); else if(k==="league")showView("league"); else showView("players");});});
+  var sh=$("share-link"); if(sh)sh.addEventListener("click",function(){syncURL(); if(navigator.clipboard)navigator.clipboard.writeText(location.href); toast("Link copied");});
+  var ex=$("export-chart"); if(ex)ex.addEventListener("click",function(){exportSvgPng($("density-timeline"),state.team+"-density.png");});
   el.querySelectorAll("[data-open-game]").forEach(function(b){
     b.addEventListener("click", function(){
       state.date = b.getAttribute("data-open-game");

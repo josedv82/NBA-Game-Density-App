@@ -136,11 +136,11 @@ test("player rest derived from previous appearance when absent", () => {
 });
 
 const { injuryWindow } = require("../app.js");
-test("injury window: future selected game anchors to latest played", () => {
-  const rows=[{game_date_local:"2026-12-23",outcome:"W",score_for:110},
+test("injury window: future selected game anchors to today, not latest played", () => {
+  const rows=[{game_date_local:"2026-12-21",outcome:"W",score_for:110},
               {game_date_local:"2027-04-04",outcome:null,score_for:null}];
   const w=injuryWindow("2027-04-04",rows,"2026-12-24");
-  assert.equal(w.to,"2026-12-23"); assert.equal(w.from,"2026-11-23");
+  assert.equal(w.to,"2026-12-24"); assert.equal(w.from,"2026-11-24");
   assert.equal(w.capped,true);
 });
 test("injury window: past selected game unchanged", () => {
@@ -149,7 +149,7 @@ test("injury window: past selected game unchanged", () => {
   assert.equal(w.to,"2026-11-23"); assert.equal(w.capped,false);
 });
 
-const { gameDifficulty, regularSeasonOnly, nextGame, defaultGameDate, splitAvailability } = require("../app.js");
+const { gameDifficulty, regularSeasonOnly, nextGame, defaultGameDate, splitAvailability, twoPoint } = require("../app.js");
 test("altitude: home team at altitude gets no penalty, visitor does", () => {
   const base={eloDiff:0,oppEloBefore:1500,eloBefore:1500,formW:5,oppFormW:5,restDays:1,oppRestDays:1,travel_distance_km:0,profile:"1",venue_elevation_m:1609};
   const home=gameDifficulty({...base,is_home:true},null);
@@ -190,4 +190,50 @@ test("availability split current vs recent", () => {
   const groups=[{player:"A",latest:{status:"Out",last:"2026-12-23"}},{player:"B",latest:{status:"Out",last:"2026-11-30"}}];
   const split=splitAvailability(groups,parseDate("2026-12-24"));
   assert.equal(split.current.length,1); assert.equal(split.recent.length,1);
+});
+
+test("out now: only players on the newest report (Denver, 24 Dec)", () => {
+  const groups=[
+    {player:"Trevon Brazile",latest:{status:"Out",last:"2026-12-23"}},
+    {player:"Spencer Jones",latest:{status:"Out",last:"2026-12-17"}},
+    {player:"Jamal Murray",latest:{status:"Out",last:"2026-11-30"}}];
+  const split=splitAvailability(groups,parseDate("2026-12-24"));
+  assert.deepEqual(split.current.map(g=>g.player),["Trevon Brazile"]);
+  assert.equal(split.recent.length,2);
+});
+test("out now: Minnesota gives Hyland, Beringer and Shannon", () => {
+  const groups=["Bones Hyland","Joan Beringer","Terrence Shannon Jr"].map(player=>
+    ({player,latest:{status:"Out",last:"2026-12-23"}}))
+    .concat([{player:"LaMelo Ball",latest:{status:"Out",last:"2026-12-14"}}]);
+  const split=splitAvailability(groups,parseDate("2026-12-24"));
+  assert.equal(split.current.length,3);
+});
+test("out now: listed a week ago is not current; stale report means nobody out", () => {
+  const groups=[{player:"A",latest:{status:"Out",last:"2026-12-17"}}];
+  assert.equal(splitAvailability(groups,parseDate("2026-12-24")).current.length,0);
+});
+test("out now: team with no listings, and a past game anchor", () => {
+  assert.deepEqual(splitAvailability([],parseDate("2026-12-24")),{current:[],recent:[]});
+  const groups=[{player:"A",latest:{status:"Out",last:"2026-11-20"}},
+                {player:"B",latest:{status:"Out",last:"2026-11-10"}}];
+  const split=splitAvailability(groups,parseDate("2026-11-21"));
+  assert.deepEqual(split.current.map(g=>g.player),["A"]);
+});
+test("two-point shooting is field goals minus threes", () => {
+  assert.deepEqual(twoPoint(10,19,3,7),{made:7,attempted:12});
+  assert.equal(twoPoint(null,19,3,7),null);
+});
+test("regular season only drops the Cup final for 83-game teams", () => {
+  const games=[];
+  for(let i=0;i<82;i++){ games.push({team:"BOS",opponent:"NYK",season_phase:"regular"});
+                         games.push({team:"SAS",opponent:"NYK",season_phase:"regular"}); }
+  games.push({team:"BOS",opponent:"SAS",season_phase:"regular",is_neutral_site:true});
+  games.push({team:"SAS",opponent:"BOS",season_phase:"regular",is_neutral_site:true});
+  const out=regularSeasonOnly(games);
+  assert.equal(out.filter(g=>g.team==="BOS").length,82);
+  assert.equal(out.filter(g=>g.team==="SAS").length,82);
+  // a neutral-site regular game for 82-game teams stays
+  const intl=[{team:"DEN",opponent:"IND",season_phase:"regular",is_neutral_site:true},
+              {team:"IND",opponent:"DEN",season_phase:"regular",is_neutral_site:true}];
+  assert.equal(regularSeasonOnly(intl).length,2);
 });

@@ -23,7 +23,7 @@ function logoUrl(tri) {
     (ESPN_LOGO[tri] || String(tri).toLowerCase()) + ".png";
 }
 var PROFILES = ["3IN4-B2B","3IN4","B2B","1","2","3+"];
-var PROFILE_LABEL = {"3IN4-B2B":"Three in four, back-to-back","3IN4":"Three in four","B2B":"Back-to-back",
+var PROFILE_LABEL = {"3IN4-B2B":"3 in 4, back-to-back","3IN4":"3 in 4","B2B":"Back-to-back",
   "1":"1 rest day","2":"2 rest days","3+":"3+ rest days"};
 
 /* Right-controlbar weights: defaults exactly as audited (AUDIT §3). */
@@ -348,20 +348,32 @@ function returnRamp(logs, returnMs){
 }
 
 
-/* Injury listings anchor: a future selected game must not query a
-   future window. Cap at the latest played game / today. */
+/* Injury listings anchor (handoff section 2): cap at today, never at
+   the last played game, so reports newer than that game still count. */
 function injuryWindow(selected, rows, today) {
-  var cap = today;
-  var played = (rows || []).filter(function(r){ return r.outcome || r.score_for != null; })
-    .map(function(r){ return r.game_date_local; }).sort();
-  if (played.length && played[played.length-1] < cap) cap = played[played.length-1];
-  var to = selected && selected < cap ? selected : cap;
+  var to = selected && selected < today ? selected : today;
   var d = new Date(to + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 30);
-  return { from: d.toISOString().slice(0,10), to: to, capped: !!(selected && selected > cap) };
+  return { from: d.toISOString().slice(0,10), to: to,
+           capped: !!(selected && selected > today) };
 }
 
 function regularSeasonOnly(games){
-  return (games||[]).filter(function(g){return !g.season_phase||g.season_phase==="regular";});
+  var regular=(games||[]).filter(function(g){return !g.season_phase||g.season_phase==="regular";});
+  /* NBA Cup final: the API marks it regular, but it does not count as a
+     regular-season game. Both finalists then show 83 games. Drop a
+     neutral-site game only when both teams have more than 82 regular
+     games, which identifies the final and nothing else (international
+     neutral-site games still count). */
+  var counts={}; regular.forEach(function(g){counts[g.team]=(counts[g.team]||0)+1;});
+  return regular.filter(function(g){
+    return !(g.is_neutral_site && counts[g.team]>82 && counts[g.opponent]>82);
+  });
+}
+/* Two-point shooting: the API sends no two-point figures, so work them
+   out as field goals minus threes, made and attempted. */
+function twoPoint(fgMade, fgAtt, fg3Made, fg3Att){
+  if(fgMade==null||fgAtt==null||fg3Made==null||fg3Att==null) return null;
+  return { made:+fgMade-+fg3Made, attempted:+fgAtt-+fg3Att };
 }
 function nextGame(rows, nowMs){
   var sorted=(rows||[]).slice().sort(function(a,b){return a._ms-b._ms;});
@@ -384,20 +396,24 @@ function defaultGameDate(rows, nowMs){
   var past=sorted.filter(function(r){return r._ms<=nowMs;});
   return (past[past.length-1]||sorted[sorted.length-1]).game_date_local;
 }
-function splitAvailability(groups, anchorMs){
-  var current=[],recent=[];
-  (groups||[]).forEach(function(g){
-    var last=parseDate(g.latest&&g.latest.last);
-    var st=String(g.latest&&g.latest.status||"").toLowerCase();
-    var listed=st.indexOf("out")>=0||st.indexOf("doubt")>=0||st.indexOf("quest")>=0;
-    if(listed&&last!=null&&anchorMs-last<=7*86400000&&last<=anchorMs+86400000) current.push(g);
-    else recent.push(g);
+function splitAvailability(groups, anchorMs) {
+  var DAY = 86400000, current = [], recent = [];
+  function last(g) { return parseDate(g.latest && g.latest.last); }
+  function listed(g) {
+    return /out|doubt|quest/i.test(g.latest && g.latest.status || "");
+  }
+  var newest = (groups || []).map(last)
+    .filter(function (t) { return t != null && t <= anchorMs + DAY; })
+    .reduce(function (a, b) { return Math.max(a, b); }, 0);
+  var fresh = anchorMs - newest <= 2 * DAY; // older than two days: nobody is out
+  (groups || []).forEach(function (g) {
+    (fresh && listed(g) && last(g) >= newest ? current : recent).push(g);
   });
-  return {current:current,recent:recent};
+  return { current: current, recent: recent };
 }
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty, injuryWindow, regularSeasonOnly, nextGame, defaultGameDate, splitAvailability, PROFILE_LABEL };
+                     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags, seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp, annotateEloForm, gameDifficulty, injuryWindow, regularSeasonOnly, nextGame, defaultGameDate, splitAvailability, twoPoint, PROFILE_LABEL };
 }
 
 /* ---------- browser app ---------- */
@@ -930,8 +946,9 @@ function renderDailyGames() {
   h += '<ul class="daily-list">';
   rows.forEach(function (r) {
     h += '<li><button type="button" data-daily="' + esc(r.team) + '" title="Open ' + esc(TEAM_NAME[r.team]) + '">' +
-      profileChip(r.profile) + '<span>' + esc(nickname(r.team_name || TEAM_NAME[r.team])) + " vs " +
-      esc(nickname(r.opponent_name || TEAM_NAME[r.opponent] || r.opponent)) + '</span>' + profileChip(r.oppProfile) + "</button></li>";
+      '<span class="daily-names">' + esc(nickname(r.team_name || TEAM_NAME[r.team])) + " vs " +
+      esc(nickname(r.opponent_name || TEAM_NAME[r.opponent] || r.opponent)) + '</span>' +
+      '<span class="daily-rest">' + profileChip(r.profile) + profileChip(r.oppProfile) + "</span></button></li>";
   });
   el.innerHTML = h + "</ul>";
   el.querySelectorAll("[data-daily]").forEach(function(b){ b.addEventListener("click",function(){
@@ -1071,7 +1088,11 @@ function openGameStats(g) {
           style:function (r) { return r.load == null ? "" :
             "background:rgba(255,0,0," + (r.load/130).toFixed(2) + ")"; } },
         { key:"fg", label:"FG (%)", html:function (r) { return shotCell(r.fg_made, r.fg_attempted); } },
-        { key:"fg2", label:"FG2 (%)", html:function (r) { return shotCell(r.fg2_made, r.fg2_attempted); } },
+        { key:"fg2", label:"FG2 (%)", html:function (r) {
+            var t = (r.fg2_made != null && r.fg2_attempted != null)
+              ? { made:r.fg2_made, attempted:r.fg2_attempted }
+              : twoPoint(r.fg_made, r.fg_attempted, r.fg3_made, r.fg3_attempted);
+            return t ? shotCell(t.made, t.attempted) : "—"; } },
         { key:"fg3", label:"FG3 (%)", html:function (r) { return shotCell(r.fg3_made, r.fg3_attempted); } },
         { key:"ft", label:"FT (%)", html:function (r) { return shotCell(r.ft_made, r.ft_attempted); } },
         { key:"rebounds_offensive", label:"OffReb" },
@@ -2113,8 +2134,10 @@ function renderOverview() {
     return '<circle cx="'+cx.toFixed(1)+'" cy="'+cy.toFixed(1)+'" r="2" fill="'+color+'" opacity="0.25"><title>'+fmtDate(r.game_date_local)+' index '+fmt(r.index)+'</title></circle>'; }).join("");
   var todayMs=Date.now(), todayIdx=rows.findIndex(function(r){return r._ms>=todayMs;});
   var todayMark=todayIdx>=0?'<line x1="'+(36+648*todayIdx/Math.max(1,rows.length-1))+'" y1="18" x2="'+(36+648*todayIdx/Math.max(1,rows.length-1))+'" y2="118" stroke="#245a7a" stroke-dasharray="4 3"/><text x="'+(40+648*todayIdx/Math.max(1,rows.length-1))+'" y="16" class="svg-small">Today</text>':"";
-  var monthSeen={}, monthLabs=""; rows.forEach(function(r,i){ var m=r.game_date_local.slice(0,7);
-    if(!monthSeen[m]){monthSeen[m]=1; monthLabs+='<text x="'+(36+648*i/Math.max(1,rows.length-1))+'" y="142" class="svg-small">'+monthName(r._ms).slice(0,3)+'</text>';} });
+  var monthSeen={}, monthLabs="", lastMonthX=-999; rows.forEach(function(r,i){ var m=r.game_date_local.slice(0,7);
+    if(!monthSeen[m]){monthSeen[m]=1; var mx=36+648*i/Math.max(1,rows.length-1);
+      if(mx-lastMonthX>=60){lastMonthX=mx;
+        monthLabs+='<text x="'+mx.toFixed(1)+'" y="142" class="svg-small">'+monthName(r._ms).slice(0,3)+'</text>';}} });
   var timeline='<svg id="density-timeline" class="chart-svg" viewBox="0 0 720 150" role="img" aria-label="Density index across the season">'+
     '<line x1="36" y1="118" x2="684" y2="118" stroke="#cbbfa9"/>'+
     singleDots+'<polyline points="'+pts+'" fill="none" stroke="'+color+'" stroke-width="2.5"/>' + todayMark +

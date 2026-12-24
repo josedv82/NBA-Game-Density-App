@@ -117,3 +117,13 @@ details.box summary{cursor:pointer;font-weight:700;font-size:16px}
  .team-logo{width:96px;height:96px}.gamecard-grid h1{font-size:20px}
  table.data{font-size:12px}.controls-row select,.controls-row input{min-width:0;width:100%}
 }
+
+:root{--muted:#c7d2dc;--text:#f2f6f9}
+body{font-size:15px;line-height:1.45}
+.verdict{background:#1d2731;border-left:4px solid var(--accent);padding:14px 16px;margin-bottom:14px;border-radius:4px;font-size:16px}
+.journey{color:var(--muted);font-size:13px;margin-top:6px}
+.presets{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+.preset-btn{background:#3c8dbc;color:#fff;border:0;border-radius:4px;padding:6px 10px;cursor:pointer}
+.injury-list{line-height:1.7;padding-left:18px}
+.tabpane{background:#2e3944}.box{background:#232e38}
+.muted{color:#c7d2dc}

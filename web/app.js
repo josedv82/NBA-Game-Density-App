@@ -573,7 +573,10 @@ function renderControlbar() {
       cbActive = +b.getAttribute("data-cb"); renderControlbar();
     });
   });
-  var tab = CB_TABS[cbActive], h = '<h3 class="cb-title">' + esc(tab.title) + "</h3>";
+  var presets = '<div class="presets"><span>Presets:</span>'+
+   ["Default","Travel-heavy","Rest-heavy","Reset"].map(function(p){
+     return '<button type="button" class="preset-btn" data-preset="'+p+'">'+p+'</button>';}).join("")+"</div>";
+  var tab = CB_TABS[cbActive], h = presets + '<h3 class="cb-title">' + esc(tab.title) + "</h3>";
   if (tab.rolling) {
     h += "<p>A simple moving (or rolling) average is an unweighted mean of the " +
       "last n games. Use the knob below to determine the n of games to roll over.</p>" +
@@ -593,6 +596,14 @@ function renderControlbar() {
     });
   }
   $("cb-body").innerHTML = h;
+  $("cb-body").querySelectorAll("[data-preset]").forEach(function(b){
+    b.addEventListener("click", function(){
+      state.weights = Object.assign({}, DEFAULT_WEIGHTS); state.rolling = 7;
+      var p=b.getAttribute("data-preset");
+      if(p==="Travel-heavy"){ ["travelyes","east","west","1east","2east","3east","1west","2west","3west"].forEach(function(k){state.weights[k]=5;}); }
+      if(p==="Rest-heavy"){ ["G3in4b2b","G3in4","Gb2b","1day"].forEach(function(k){state.weights[k]=5;}); }
+      renderControlbar(); recompute(); renderAll(); toast(p+" preset applied.");
+    }); });
   $("cb-body").querySelectorAll("[data-weight]").forEach(function (input) {
     input.addEventListener("input", function () {
       state.weights[input.getAttribute("data-weight")] = +input.value;
@@ -1042,6 +1053,7 @@ function renderPlayerLoad() {
     '<p class="muted">Loading player game logs for ' +
     esc(TEAM_NAME[state.team]) + "…</p>";
   bindInfo(el);
+  var injHolder=document.createElement("div"); injHolder.className="box"; el.appendChild(injHolder); renderInjuries(injHolder);
   loadLogs(state.team).then(function (logs) {
     if (!logs.length) {
       el.innerHTML = infoBtn("playerload", "About Player Load") +
@@ -1427,11 +1439,59 @@ function renderPlayerLoads() {
   });
 }
 
+/* ---------- verdict headline + league rank ---------- */
+function leagueRanks() {
+  var avgs = TEAMS.map(function(t){ var rows=teamRows(t[0]);
+    var vals=rows.map(function(r){return r.index;}).filter(function(v){return v!=null;});
+    return {team:t[0], avg: vals.length? vals.reduce(function(a,b){return a+b;},0)/vals.length : null}; })
+    .filter(function(x){return x.avg!=null;}).sort(function(a,b){return b.avg-a.avg;});
+  var mine = avgs.filter(function(x){return x.team===state.team;})[0];
+  var rank = mine ? avgs.indexOf(mine)+1 : null;
+  return {rank:rank, of:avgs.length, avg:mine?mine.avg:null,
+    pct: rank? Math.round(100*(avgs.length-rank)/(avgs.length-1||1)) : null};
+}
+function renderVerdict() {
+  var el=$("verdict"); if(!el||!state.computed) return;
+  var rows=teamRows(), lr=leagueRanks();
+  var b2b=rows.filter(function(r){return r.profile==="B2B"||r.profile==="3IN4-B2B";}).length;
+  var hardest=rows.slice().sort(function(a,b){return (b.index||0)-(a.index||0);})[0];
+  var wins=rows.filter(function(r){return r.outcome==="W";}).length;
+  var losses=rows.filter(function(r){return r.outcome==="L";}).length;
+  el.classList.remove("hidden");
+  el.innerHTML = "<strong>"+esc(TEAM_NAME[state.team])+" "+seasonLabel(state.season)+"</strong>"+
+   " · Density index "+fmt(lr.avg,1)+" — <strong>"+lr.rank+" of "+lr.of+" hardest</strong> ("+lr.pct+"th percentile easier)"+
+   " · "+b2b+" back-to-backs · Record "+wins+"–"+losses+
+   (hardest? " · Hardest game: "+esc(hardest.game_date_local)+" vs "+esc(hardest.opponent)+" (index "+fmt(hardest.index)+")" : "")+
+   '<div class="journey">Team &amp; season → verdict → Game Card → Players &amp; Injuries → Density detail</div>';
+  var oc=$("tab-outcome");
+  if(oc && $("tab-gamecard")){ var det=document.createElement("details"); det.className="box";
+    det.innerHTML="<summary>Outcomes by density profile</summary>"; det.appendChild(oc.cloneNode(true));
+    det.firstChild.nextSibling.removeAttribute("id"); $("tab-gamecard").appendChild(det); }
+}
+/* ---------- injuries / availability (factual spells, no risk score) ---------- */
+function renderInjuries(holder) {
+  var from = state.date || (state.season+"-10-01");
+  var d0 = new Date(from+"T00:00:00Z"); d0.setUTCDate(d0.getUTCDate()-30);
+  var fromStr = d0.toISOString().slice(0,10);
+  holder.innerHTML = "<h3>Availability — injury listings, last 31 days</h3><p class='muted'>Loading…</p>";
+  fetchJSON(API_BASE+"/v1/teams/"+state.team+"/players/road-trip?from="+fromStr+"&days=31")
+   .then(function(p){ var data=p.data||p; var inj=data.injuries||{};
+     var events=inj.events||inj.spells||[];
+     if(!events.length){ holder.innerHTML="<h3>Availability — injury listings, last 31 days</h3>"+
+       "<p class='muted'>No injury listings reported in this window. That is not a guarantee everyone is healthy.</p>"; return; }
+     holder.innerHTML="<h3>Availability — injury listings, last 31 days</h3>"+
+      "<p class='muted'>Listed status and reason from official reports via airball. No injury-risk probability is shown.</p>"+
+      "<ul class='injury-list'>"+events.map(function(e){
+        return "<li><strong>"+esc(e.player||e.Player||"")+"</strong> · "+esc(e.status||e.Status||"Listed")+
+        " · "+esc(e.reason||e.Reason||e.notes||"")+
+        " <span class='muted'>"+esc(e.first_seen||e.FirstSeen||e.date||"")+" → "+esc(e.last_seen||e.LastSeen||"")+"</span></li>";}).join("")+"</ul>";
+   }).catch(function(e){ holder.innerHTML="<h3>Availability</h3><p class='muted'>Injury listings unavailable: "+esc(e.message)+"</p>"; });
+}
 /* ---------- shell wiring ---------- */
 function renderAll() {
   if (!state.computed) return;
   renderDailyGames();
-  renderGameCard(); renderScheduleTable(); renderRolling(); renderOutcome();
+  renderGameCard(); renderScheduleTable(); renderRolling(); renderOutcome(); renderVerdict();
   renderDensityCounts(); renderHeatmap(); renderFlightRoutes();
   /* Player views fetch logs; only refresh the visible one to avoid
      30 requests on every slider move. */
@@ -1452,7 +1512,9 @@ function wireTabs(barId) {
     b.addEventListener("click", function () {
       $(barId).querySelectorAll("[data-tab]").forEach(function (x) {
         x.classList.toggle("active", x === b);
-        $("tab-" + x.getAttribute("data-tab")).classList.toggle("hidden", x !== b);
+        var panes = {"density":["scheduletable","rollingdensity"],
+          "densityall":["densitycounts","heatmap","flightroutes"]}[x.getAttribute("data-tab")] || [x.getAttribute("data-tab")];
+        panes.forEach(function(pn){ var pe=$("tab-"+pn); if(pe) pe.classList.toggle("hidden", x !== b); });
       });
       var tab = b.getAttribute("data-tab"); state.tab = tab; syncURL();
       if (!state.computed) return;

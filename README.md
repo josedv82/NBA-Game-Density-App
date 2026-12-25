@@ -66,6 +66,7 @@ history.
 - [airball](https://github.com/josedv82/airball) — the schedule engine
 - [airball_api](https://github.com/josedv82/airball_api) — the API
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier) — the win-chance model; its predictions now show in this app, and its old site forwards to League, Model
+- [Schedule Density for Meta Ray-Ban Display](https://josedv82.github.io/nba_schedule_meta_display/) — the glasses version ([code](https://github.com/josedv82/nba_schedule_meta_display))
 
 Jose Fernandez on X: [@the_hidden_game](https://x.com/the_hidden_game).
 

@@ -105,8 +105,10 @@ the Game comparison restarts at 1500 every season, so the arrows say
 typically by about 80 points. Both are right.
 
 **Player load.** For each player-game, minutes are multiplied by a rest
-factor (5 for no rest days, down to 1 for five or more), then rescaled
-against a fixed ceiling of 240 weighted minutes, so 100 always means
+factor based on the player's own rest days before the game, not the
+team's (5 for no rest day, 4 for one, 3.5 for two, 2 for three, 1.5 for
+four, 1 for five or more), divided by 240 and multiplied by 100, capped
+at 100. So 36 minutes on a back-to-back scores 75, and 100 always means
 48 minutes on no rest. The week against usual
 compares minutes in the last seven days with a usual week. It is
 exposure, not risk.
@@ -151,6 +153,8 @@ each screen, the Weights examples, old-link handling, and Denver's
   page reads from.
 - [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
   — the win-chance model behind the Game card and League Model view.
+- [Schedule Density for Meta Ray-Ban Display](https://josedv82.github.io/nba_schedule_meta_display/)
+  — the glasses version ([code](https://github.com/josedv82/nba_schedule_meta_display)).
 - [NBA Schedule Density](https://github.com/josedv82/NBA-Game-Density-App)
   — this repo. Next stretch is the stretch view, and League, Model
   is the predictions' home. Jose Fernandez on X:

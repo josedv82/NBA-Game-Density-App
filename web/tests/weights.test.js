@@ -49,3 +49,14 @@ test("presets: each is found again by its own values", () => {
   const r = A.presetWeights("Rest-heavy"), d = A.DEFAULT_WEIGHTS;
   ["G3in4b2b","G3in4","Gb2b","1day"].forEach(k => assert.ok(r[k] > d[k], k));
 });
+test("a game taken apart adds up to its score", () => {
+  [now, old].forEach(c => c.rows.forEach(r => {
+    const p = A.densityParts(r, c.rows); assert.equal(p.rest + p.venue + p.trip, r.index); }));
+  const p = A.densityParts(now.byTeam.DEN.find(r => r.game_date_local === "2026-12-28"), now.rows);
+  assert.equal(p.total, 62); assert.ok(p.rest > 50 && p.venue === 0 && p.trip === 0);
+});
+test("the numbers in How density works", () => {
+  const s = A.densitySpread(now.rows);
+  assert.equal(s.mid, 38); assert.ok(s.low < s.mid && s.mid < s.high); assert.equal(s.oneIn, 14);
+  A.EVIDENCE.forEach(e => assert.ok(e[2] < e[1] && e[1] < e[3], e[0]));
+});

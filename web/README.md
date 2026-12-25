@@ -44,6 +44,11 @@ The **Weights** button opens a panel over any screen. It shows what a hard
 game looks like under the current weights, four presets (Default, Classic,
 Travel-heavy, Rest-heavy), four quick sliders, the rolling-average length,
 and every one of the 25 settings if you want to fine-tune them. A
+**How density works** (More, the footer, the (i) next to Density, and the
+Weights panel) takes the game on screen apart into rest, venue and trip,
+shows what a score means, the results behind the default weights, and what
+changed on 25 December 2026. `?help=density` in the address opens it.
+
 **Glossary** explains the terms in plain words.
 
 Links are shareable: screen, team, season, tab, date, player, weights and

@@ -121,6 +121,7 @@ function rawIndex(g, prev, profile, w) {
     : shift > 0 ? w[shift + "east"] : w[(-shift) + "west"];
   var direction = shift > 0 ? w.east : shift < 0 ? w.west : w.neutral;
   return { raw: location + rest + elapsed + travel + shiftW + direction,
+           parts: { rest: rest + elapsed, venue: location, trip: travel + shiftW + direction },
            travelled: travelled, shift: shift, elapsedDays: elapsedDays };
 }
 
@@ -163,7 +164,7 @@ function computeSeason(games, weights, rolling, scale) {
         r.travelEstimated=true;
       }
       var f = rawIndex(r, i ? list[i-1] : null, r.profile, weights);
-      r.rawIndex = f.raw; r.travelled = f.travelled; r.shift = f.shift;
+      r.rawIndex = f.raw; r.rawParts = f.parts; r.travelled = f.travelled; r.shift = f.shift;
       r.prevCity = i ? list[i-1].venue_city : r.homeCity;
       r.prevLat = i ? list[i-1].venue_lat : r.homeLat;
       r.prevLon = i ? list[i-1].venue_lon : r.homeLon;
@@ -785,6 +786,41 @@ function exampleScores(weights, mn, mx) {
              score: mx > mn ? Math.round((raw - mn) / (mx - mn) * 100) : 0 };
   });
 }
+/* One game's density taken apart: how many of its points come from rest,
+   from playing away and from the trip, counted from the easiest game of
+   the season. The three always add up to the score on the screen. */
+function densityParts(row, rows) {
+  var easy = rows.reduce(function (a, b) { return b.rawIndex < a.rawIndex ? b : a; });
+  var hard = rows.reduce(function (a, b) { return b.rawIndex > a.rawIndex ? b : a; });
+  var span = hard.rawIndex - easy.rawIndex;
+  var part = function (k) {
+    return span ? (row.rawParts[k] - easy.rawParts[k]) / span * 100 : 0; };
+  var venue = Math.round(part("venue")), trip = Math.round(part("trip"));
+  return { rest: row.index - venue - trip, venue: venue, trip: trip, total: row.index };
+}
+/* What a season's scores look like: the middle, the middle half, and how
+   many games reach the red mark. */
+function densitySpread(rows) {
+  var v = rows.map(function (r) { return r.index; }).sort(function (a, b) { return a - b; });
+  var at = function (q) { return v[Math.floor((v.length - 1) * q)]; };
+  var top = v.filter(function (x) { return x >= HOT; }).length;
+  return { mid: at(0.5), low: at(0.25), high: at(0.75), top: top,
+           oneIn: top ? Math.round(v.length / top) : null };
+}
+/* Nine seasons of results, 9,754 games: points a team lost in each
+   situation against a game after one rest day without a trip, with the
+   95% range. Fixed numbers: they only change when the weights are worked
+   out again. */
+var EVIDENCE = [
+  ["Back-to-back and third game in four days", 2.7, 2.0, 3.3],
+  ["Other back-to-back", 2.0, 1.0, 2.9],
+  ["Trip three time zones east", 1.6, -0.4, 3.5],
+  ["Trip one time zone east", 0.9, 0.3, 1.6],
+  ["Trip two time zones east", 0.4, -0.7, 1.5],
+  ["Third game in four days, after a rest day", 0.4, -0.3, 1.0],
+  ["Trip one time zone west", 0.1, -0.6, 0.8],
+  ["Travelling at all", -0.1, -0.7, 0.5]
+];
 function weightsSentence(scores) {
   var homeB2B = scores[1].score, road = scores[3].score;
   var tail = homeB2B < road ? "Rest counts for less than the trip."
@@ -1020,7 +1056,7 @@ if (typeof module !== "undefined" && module.exports) {
     teamVerdict, gameVerdict, playersVerdict, leagueVerdict,
     mapOldAddress, presetWeights, QUICK_GROUPS, applyQuickSliders,
     quickGroupForKey, inverseQuickWeight, compareHarder,
-    EXAMPLE_GAMES, exampleScores, weightsSentence,
+    EXAMPLE_GAMES, exampleScores, weightsSentence, densityParts, densitySpread, EVIDENCE,
     addDays, seasonForDate, awayFromBase, stretchRows, stretchSummary, stretchLeague,
     sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
     indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups };
@@ -1165,6 +1201,7 @@ function readAddress() {
   if (state.view === "league")
     state.tabLeague = ["schedule","rest","travel","loads","model"].indexOf(mapped.tab) >= 0 ? mapped.tab : "schedule";
   state.panel = q.get("panel") === "weights" ? "weights" : mapped.panel;
+  state.help = q.get("help") === "density";
   state.month = /^\d{4}-\d{2}$/.test(q.get("month") || "") ? q.get("month") : null;
   state.date = q.get("date") || null;
   state.player = q.get("player") || null;
@@ -1639,7 +1676,7 @@ function copyLink(btn) {
 }
 var lastFocus = null;
 function openModal(html, label) {
-  lastFocus = document.activeElement;
+  if ($("modal-backdrop").classList.contains("hidden")) lastFocus = document.activeElement;
   $("modal-content").innerHTML = html;
   $("modal").setAttribute("aria-label", label || "Dialog");
   $("modal-backdrop").classList.remove("hidden");
@@ -1682,15 +1719,126 @@ function openGlossary(term) {
       return (WIN_LIVE || !/^(Win chance|SHAP)/.test(g[0])) && (!q || (g[0] + " " + g[1]).toLowerCase().indexOf(q) >= 0); });
     $("glossary-list").innerHTML = rows.length ? rows.map(function (g) {
       return '<div class="gloss-row' + (term && g[0] === term ? " gloss-hit" : "") +
-        '"><dt>' + esc(g[0]) + "</dt><dd>" + esc(g[1]) + "</dd></div>";
+        '"><dt>' + esc(g[0]) + "</dt><dd>" + esc(g[1]) + (g[0] === "Density" || g[0] === "Weights"
+          ? ' <button type="button" class="link-btn inline" data-help>How density works</button>' : "") + "</dd></div>";
     }).join("") : '<p class="empty-state">No term matches. Try a shorter search.</p>';
   }
   $("glossary-search").addEventListener("input", draw);
+  $("glossary-list").addEventListener("click", function (e) {
+    if (e.target.closest("[data-help]")) openDensityHelp();
+  });
   draw();
   if (term) {
     var hit = document.querySelector(".gloss-hit");
     if (hit) hit.scrollIntoView({ block: "center" });
   }
+}
+/* The game used as the example: the one on screen in Game, otherwise the
+   team's next game, otherwise its last. */
+function helpGame() {
+  if (state.view === "game" && selectedGame()) return selectedGame();
+  var rows = teamRows(), today = todayIso();
+  return rows.filter(function (r) { return r.game_date_local >= today && r.score_for == null; })[0] ||
+    rows[rows.length - 1];
+}
+function evidenceHtml() {
+  var pos = function (v) { return ((v + 1) / 5 * 100).toFixed(1); };
+  return '<div class="evidence" role="list">' + EVIDENCE.map(function (e) {
+    var clear = e[2] > 0;
+    return '<div class="ev-row" role="listitem"><span>' + esc(e[0]) + "</span>" +
+      '<span class="ev-track" aria-hidden="true"><b style="left:' + pos(0) + '%"></b>' +
+      '<i class="' + (clear ? "clear" : "") + '" style="left:' + pos(e[2]) + "%;width:" +
+      (pos(e[3]) - pos(e[2])).toFixed(1) + '%"></i><u class="' + (clear ? "clear" : "") +
+      '" style="left:' + pos(e[1]) + '%"></u></span>' +
+      "<strong>" + fmt(e[1], 1).replace("-", "\u2212") + '</strong><small class="sr-only">points, between ' +
+      e[2] + " and " + e[3] + (clear ? ", clear" : ", not certain") + "</small></div>";
+  }).join("") + "</div>";
+}
+function openDensityHelp() {
+  if (!state.computed) return openGlossary("Density");
+  var all = state.computed.rows, g = helpGame(), spread = densitySpread(all);
+  var part = densityParts(g, all), preset = presetNameFor(state.weights);
+  var trip = !g.travelled ? "No trip"
+    : (g.travel_distance_km ? fmtInt(g.travel_distance_km) + " km" : "Trip") +
+      (g.shift ? ", " + Math.abs(g.shift) + " time zone" + (Math.abs(g.shift) > 1 ? "s" : "") +
+        (g.shift > 0 ? " east" : " west") : ", same time zone");
+  var line = function (name, what, v) {
+    return "<tr><th scope=row>" + name + "</th><td>" + esc(what) + "</td><td><strong>" +
+      (v > 0 ? "+" : v < 0 ? "\u2212" : "") + Math.abs(v) + "</strong></td></tr>"; };
+  var stops = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100].map(function (v) {
+    return tileColor(v) + " " + v + "%"; }).join(",");
+  var mark = function (v, label, below) {
+    return '<span class="dscale-mark' + (below ? " below" : "") + (v > 80 ? " end" : v < 20 ? " start" : "") +
+      '" style="left:' + v + '%"><b>' + v + "</b> " + label + "</span>"; };
+  /* Before and after, on this season's games. */
+  var classic = computeCached(state.games, CLASSIC_WEIGHTS, 7), cr = rawRange(classic.rows);
+  var was = exampleScores(CLASSIC_WEIGHTS, cr.mn, cr.mx),
+      is = exampleScores(DEFAULT_WEIGHTS, state.defaultRawMin, state.defaultRawMax);
+  var newMid = densitySpread(computeCached(state.games, DEFAULT_WEIGHTS, 7).rows).mid;
+  var row = function (label, a, b) {
+    return "<tr><th scope=row>" + label + "</th><td>" + a + "</td><td><strong>" + b + "</strong></td></tr>"; };
+  openModal('<div class="help"><h2 class="modal-title">How density works</h2>' +
+    '<p class="lead">Density says how tight the schedule is for one team in one game. ' +
+    "0 is the easiest spot of the season, 100 the hardest. It counts rest, playing away and travel. " +
+    "It does not know the opponent: that is what Difficulty adds.</p>" +
+    (preset === "Default" ? "" : '<p class="help-flag">You are using ' +
+      (preset ? "the " + preset + " weights" : "your own weights") +
+      ". The example and the scale below follow them.</p>") +
+    "<h3>Example: " + esc(shortName(g.team)) + " " + esc(fixtureLabel(g)) + ", " + fmtDate(g.game_date_local) + "</h3>" +
+    '<table class="help-table"><tbody>' +
+    line("Rest", restLabel(g), part.rest) +
+    line("Venue", g.is_home ? "Home" : g.is_neutral_site ? "Neutral site" : "Away", part.venue) +
+    line("Trip", trip, part.trip) +
+    '<tr class="help-sum"><th scope=row>Density</th><td></td><td><strong>' + g.index + "</strong></td></tr></tbody></table>" +
+    '<p class="note">Points above the easiest game of the season.</p>' +
+    "<h3>What a score means</h3>" +
+    '<div class="dscale"><div class="dscale-bar" style="background:linear-gradient(90deg,' + stops + ')"></div>' +
+    mark(spread.mid, "typical game") + mark(g.index, "this example", true) + "</div>" +
+    "<p>Half of all games score between " + spread.low + " and " + spread.high + "." +
+    (spread.oneIn ? " About one game in " + spread.oneIn + " reaches " + HOT + "; the season chart marks those with a red dot." : "") + "</p>" +
+    "<h3>Where the default weights come from</h3>" +
+    "<p>From results. We compared 9,754 regular-season games from 2018-19 to December 2026, allowing for home court and for how strong both teams were. " +
+    "This is how many points on the scoreboard each situation cost, against a game after one rest day without a trip:</p>" +
+    evidenceHtml() +
+    '<p class="note">The dot is the best estimate, the line is the range it can plausibly be in. ' +
+    "Red: the cost is clear. Grey: the line crosses zero, so it may be nothing.</p>" +
+    "<p>So back-to-backs count most, a trip east counts more than a trip west, and distance counts little. " +
+    "Travel keeps a small weight, because a hard trip can tire a team without changing the score of the game. " +
+    "Scored this way, density follows results better than the old weights did in each of the nine seasons.</p>" +
+    "<h3>What density cannot tell you</h3>" +
+    "<ul><li>Who will win. That is Win chance, which does not use density.</li>" +
+    "<li>How tired a player is, or his injury risk.</li>" +
+    "<li>What happens on one night. These are averages over thousands of games.</li></ul>" +
+    "<h3>What changed on 25 December 2026</h3>" +
+    "<p>Until then travel counted for more and rest for less. The schedule did not change, only the scoring, so scores from before and after cannot be compared.</p>" +
+    '<table class="help-table change"><thead><tr><th scope=col>In the season shown</th><th scope=col>Before</th><th scope=col>Now</th></tr></thead><tbody>' +
+    row("Typical game", densitySpread(classic.rows).mid, newMid) +
+    row("Home, one rest day", was[0].score, is[0].score) +
+    row("Home, back-to-back and third in four", was[2].score, is[2].score) +
+    row("Away, one rest day, one zone west", was[6].score, is[6].score) + "</tbody></table>" +
+    "<p>To see the old numbers, open Weights and choose Classic.</p>" +
+    '<div class="help-actions"><button type="button" class="btn" id="help-weights">Open Weights</button></div></div>',
+    "How density works");
+  $("modal").scrollTop = 0;
+  $("help-weights").addEventListener("click", function () { closeModal(); openWeights(true); });
+}
+/* A line under the header after the change of 25 December 2026, until it
+   is closed or February starts. */
+function renderChangeNote() {
+  var el = $("change-note"), seen = false;
+  if (!el) return;
+  try { seen = localStorage.getItem("gd-note") === "weights-2"; } catch (e) {}
+  if (seen || todayIso() >= "2027-02-01") { el.innerHTML = ""; return; }
+  if (el.firstChild) return;
+  el.innerHTML = '<p>Density is scored in a new way since 25 December: rest counts more, travel less. ' +
+    '<button type="button" class="link-btn inline" data-more="density">See why</button></p>' +
+    '<button type="button" class="note-close" aria-label="Close this message">\u00d7</button>';
+  bindMoreItems(el);
+  var done = function () {
+    try { localStorage.setItem("gd-note", "weights-2"); } catch (e) {}
+    el.innerHTML = "";
+  };
+  el.querySelector(".note-close").addEventListener("click", done);
 }
 function openAbout() {
   openModal('<h2 class="modal-title">About this app</h2>' +
@@ -1701,6 +1849,7 @@ function openAbout() {
     "Injury listings are shown as reported. " + (WIN_LIVE ? "Win chance comes from a separate model, explained under League, " +
     "Model. There is no injury-risk score.</p>"
       : "There is no injury-risk score and no win probability.</p>") +
+    '<p><button type="button" class="link-btn inline" id="about-density">How density works</button></p>' +
     '<p>Schedule, travel and injury data come from <a href="https://github.com/josedv82/airball" ' +
     'target="_blank" rel="noopener">airball</a>, served by ' +
     '<a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a>. ' +
@@ -1718,6 +1867,7 @@ function openAbout() {
     "</ul>" +
     '<p><a href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a></p>',
     "About");
+  $("about-density").addEventListener("click", openDensityHelp);
 }
 
 /* ----- header ----- */
@@ -1828,6 +1978,7 @@ function openMore() {
     watchlist.length + "</button>" +
     '<button type="button" class="more-item" data-more="weights">Weights: ' +
     weightsLabel() + "</button></div>" +
+    '<button type="button" class="more-item" data-more="density">How density works</button>' +
     '<button type="button" class="more-item" data-more="glossary">Glossary</button>' +
     '<button type="button" class="more-item" data-more="about">About</button>' +
     '<a class="more-item" href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener">Code on GitHub</a>' +
@@ -1852,6 +2003,7 @@ function bindMoreItems(root) {
       var kind = b.getAttribute("data-more");
       closeHeaderPanel();
       if (kind === "glossary") openGlossary();
+      else if (kind === "density") openDensityHelp();
       else if (kind === "about") openAbout();
       else if (kind === "watching") openWatchingForce();
       else if (kind === "weights") openWeights(true);
@@ -2034,7 +2186,8 @@ function bindCommon(root) {
   });
   root.querySelectorAll("[data-info]").forEach(function (b) {
     b.addEventListener("click", function () {
-      openGlossary(b.getAttribute("data-info"));
+      if (b.getAttribute("data-info") === "Density") openDensityHelp();
+      else openGlossary(b.getAttribute("data-info"));
     });
   });
   var retry = root.querySelector("#retry-load");
@@ -4615,7 +4768,7 @@ function renderWeightsPanel() {
         p + "</button>";
     }).join("") + "</div>" +
     '<p class="note" id="preset-note">' +
-    presetNote(preset) + "</p>" +
+    presetNote(preset) + ' <button type="button" class="link-btn inline" id="weights-help">How density works</button></p>' +
     QUICK_LABELS.map(function (q) {
       return '<div class="quick-row"><label for="quick-' + q[0] + '"><strong>' +
         q[1] + '</strong><span class="quick-val" id="quick-val-' + q[0] + '">' +
@@ -4649,6 +4802,7 @@ function renderWeightsPanel() {
   document.body.classList.add("panel-open");
   $("weights-backdrop").addEventListener("click", closeWeights);
   $("weights-close").addEventListener("click", closeWeights);
+  $("weights-help").addEventListener("click", openDensityHelp);
   root.querySelectorAll("[data-preset]").forEach(function (b) {
     b.addEventListener("click", function () {
       var p = b.getAttribute("data-preset");
@@ -4756,6 +4910,9 @@ function renderScreen() {
   else if (state.view === "players") renderPlayers(el);
   else renderLeague(el);
   if (state.panel === "weights" && !keepWeightsPanel) renderWeightsPanel();
+  renderChangeNote();
+  /* A link with ?help=density opens the explanation, once. */
+  if (state.help) { state.help = false; openDensityHelp(); }
 }
 
 /* ----- init ----- */
@@ -4786,11 +4943,11 @@ function init() {
   });
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") {
-      if (state.panel === "weights") closeWeights();
-      else if (!$("modal-backdrop").classList.contains("hidden")) closeModal();
+      if (!$("modal-backdrop").classList.contains("hidden")) closeModal();
+      else if (state.panel === "weights") closeWeights();
       else closeHeaderPanel();
     }
-    if (e.key === "Tab" && state.panel === "weights") {
+    if (e.key === "Tab" && state.panel === "weights" && $("modal-backdrop").classList.contains("hidden")) {
       var panel = document.querySelector(".weights-panel");
       if (!panel) return;
       var focusables = panel.querySelectorAll(

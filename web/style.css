@@ -401,7 +401,7 @@ body.panel-open{overflow:hidden}
 #modal{position:relative;background:var(--card);border-radius:var(--radius);
   border:1px solid var(--border);max-width:680px;width:100%;max-height:88vh;
   overflow:auto;padding:26px}
-#modal-close{position:absolute;right:12px;top:8px;width:44px;height:44px;font-size:24px}
+#modal-close{position:sticky;float:right;top:-18px;margin:-18px -14px 0 8px;z-index:1;width:44px;height:44px;font-size:24px;background:var(--card);border:1px solid var(--border);border-radius:9px}
 .modal-title{font-size:28px;margin-bottom:14px}
 .glossary-list{margin:14px 0 0}
 .gloss-row{display:grid;grid-template-columns:170px 1fr;gap:16px;padding:11px 0;
@@ -409,6 +409,35 @@ body.panel-open{overflow:hidden}
 .gloss-row dt{font-weight:700}
 .gloss-row dd{margin:0;color:#333b37}
 .gloss-hit{background:#f3ead9;border-radius:8px;padding-left:8px;padding-right:8px}
+/* How density works */
+.link-btn.inline{display:inline;padding:0;min-height:0;text-decoration:underline;font-size:inherit}
+.help h3{font-size:20px;margin:26px 0 8px}
+.help p{margin:0 0 10px;max-width:62ch} .help .note{margin:10px 0 14px} .help-table+p{margin-top:14px} .help .lead{font-size:17px}
+.help ul{margin:0;padding-left:20px} .help li{margin-bottom:5px}
+.help-flag{background:#f3ead9;border-radius:8px;padding:9px 12px}
+.help-table{width:100%;border-collapse:collapse}
+.help-table th,.help-table td{text-align:left;font-weight:400;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
+.help-table tbody th{font-weight:600} .help-table thead th{color:var(--quiet);font-size:14px}
+.help-table td:last-child,.help-table th:last-child{text-align:right;padding-right:0;font-variant-numeric:tabular-nums}
+.help-table.change td,.help-table.change thead th:not(:first-child){text-align:right;width:74px}
+.help-table .help-sum th,.help-table .help-sum td{border-bottom:0;font-size:17px}
+.dscale{position:relative;padding:32px 0;margin:0 0 8px}
+.dscale-bar{height:14px;border-radius:7px;border:1px solid var(--border)}
+.dscale-mark{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap;font-size:14px;line-height:20px}
+.dscale-mark.below{top:auto;bottom:0} .dscale-mark.start{transform:none} .dscale-mark.end{transform:translateX(-100%)}
+.dscale-mark::after{content:"";position:absolute;left:50%;top:22px;height:17px;width:2px;background:var(--text);margin-left:-1px}
+.dscale-mark.below::after{top:auto;bottom:22px} .dscale-mark.start::after{left:0} .dscale-mark.end::after{left:100%}
+.ev-row{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) 40px;gap:14px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line)}
+.ev-row strong{text-align:right;font-variant-numeric:tabular-nums}
+.ev-track{position:relative;height:16px}
+.ev-track b{position:absolute;top:-8px;bottom:-8px;width:1px;background:var(--tan)}
+.ev-track i{position:absolute;top:7px;height:3px;border-radius:2px;background:#8b938e}
+.ev-track u{position:absolute;top:3px;width:11px;height:11px;margin-left:-5px;border-radius:50%;background:#6d7671}
+.ev-track .clear{background:var(--red)}
+.help-actions{margin-top:16px}
+.change-note:empty{display:none}
+.change-note{display:flex;align-items:center;gap:10px;background:#f3ead9;border:1px solid var(--border);border-radius:9px;padding:4px 4px 4px 14px;margin-bottom:16px}
+.change-note p{margin:0;flex:1} .note-close{width:44px;height:44px;font-size:22px;flex:none}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:80;
   background:var(--text);color:var(--card);padding:12px 18px;border-radius:9px;font-weight:600}
 .skeleton .sk{background:#e9dfcd;border-radius:10px;margin-bottom:16px}

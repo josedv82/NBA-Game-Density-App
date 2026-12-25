@@ -17,7 +17,12 @@ card (next game and played games only) plus League, Model. Tired and
 Fresh tags mark the nights when only one team played the day before,
 League, Schedule luck adds those nights up for all 30 teams, and
 Players, Just back lists regulars playing again after a short injury
-absence.
+absence. Red always means harder and blue always means easier; the
+two teams in a game are black and tan, next to their logos. The
+season chart is one bar per game in its density colour, the win
+chance reasons are short plain words with the five longest arrows
+first, and on a phone the League tables fit the screen and the Team
+page opens with three cards, five closed.
 
 See [`web/README.md`](web/README.md) for how each screen and number
 works.

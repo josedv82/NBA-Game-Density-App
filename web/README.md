@@ -13,7 +13,7 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
 
 - **Team** — how hard the schedule is and when it is worst: the next game,
   the next seven, season totals against the league, and the season as a
-  trend line, a calendar or a table. Densest nights, rest and results, and
+  bar chart with one bar per game, a calendar or a table. Densest nights, rest and results, and
   a comparison with last season sit underneath. A Season / Next stretch
   switch under the title swaps the screen for any 3 to 31 days: day by
   day, the same dates against the other 29 teams, pinch points, the route,
@@ -29,8 +29,9 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   comparison includes the earliest each team can be asleep. A Win
   chance card sits under the comparison for each team's next game and
   for games already played (never a later game): both teams' chances
-  adding to 100, and 12 SHAP arrows, highest first, showing what pushed
-  the model each way. Blue is the chosen team, red the opponent.
+  adding to 100, and SHAP arrows in plain words, highest first, showing what
+  pushed the model each way. The five longest show, a button brings in the
+  other seven, and selecting an arrow gives the name and number in the model.
 - **Players** — who is available and who is carrying more than usual:
   players out on the newest official report, minutes and load game by
   game, and the whole roster as a heatmap. Just back lists regulars who
@@ -59,6 +60,21 @@ Links are shareable: screen, team, season, tab, date, player, weights and
 more travel in the address, and the browser's Back and Forward buttons
 work. Links from the older six-view version still open the matching
 screen.
+
+## Colours and phone layout
+
+Red always means harder and blue always means easier, on every screen. Teams
+never get those colours: the chosen team is black, the other one tan, next to
+their logos, and on the map the other team's line is dashed. In the comparison
+on Game a red number has it harder and a black number is the stronger team.
+Differences up to `COMPARE_LEVEL` (150 km, 30 minutes of sleep, one game in 14
+days, 2 points of 7-game density, 25 Elo, one win in ten, .050 of win rate) are
+not marked.
+
+Under 700 px the Team screen opens with the next game, the next seven games and
+Tired against fresh. The other cards are one line until they are tapped
+(`foldHtml`). Tables that do not fit fade at the right edge and say "Swipe the
+table for more" (`markSwipe`).
 
 ## How the numbers work
 

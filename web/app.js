@@ -763,6 +763,10 @@ function compareHarder(a, b, opts) {
   var aWins = opts.lowerBetter ? +a < +b : +a > +b;
   return aWins ? "a" : "b";
 }
+/* Game, the comparison: differences up to this size count as level, so
+   neither side is marked. */
+var COMPARE_LEVEL = { travel:150, zones:0, rest:0, sleep:30, week:0, fortnight:1,
+  density:2, elo:25, lastTen:1, winRate:0.05 };
 /* Seven typical situations, scored with rawIndex on fixed inputs and
    scaled with the season minimum and maximum under the same weights,
    matching how the season itself is renormalised. */
@@ -1021,6 +1025,89 @@ function factorValue(v, isFlag) {
   var a = Math.abs(v);
   return String(+(+v).toFixed(a >= 100 ? 0 : a >= 10 ? 1 : a >= 1 ? 2 : 3));
 }
+/* The factors of the win chance in plain words. H is the home team, A the
+   away team, v the value the model saw. Returns [words, detail]. The names
+   are the ones in the feed; a name that is not here keeps its own. */
+function possessive(name) { return name + (/s$/.test(name) ? "\u2019" : "\u2019s"); }
+function plainFactor(name, v, H, A) {
+  name = name.replace(/ \((model|incl\. home advantage)\)$/, "");
+  var a = Math.abs(v == null ? 0 : v), zero = a < 0.0005;
+  function num(x, one, many) {
+    var n = +x.toFixed(x >= 10 ? 0 : 1);
+    return n.toLocaleString("en-GB") + " " + (n === 1 ? one : many);
+  }
+  function km(x) { return Math.round(x * 1000).toLocaleString("en-GB") + " km"; }
+  function metres(x) { return Math.round(x * 1000).toLocaleString("en-GB") + " m"; }
+  function pct(x) { return Math.round(100 * x) + "%"; }
+  /* a difference, home minus away: who has more, or both the same */
+  function more(words, same, detail) {
+    return zero ? [same, ""] : [(v > 0 ? H : A) + " " + words, detail];
+  }
+  function side(home, rest) { return (home ? H : A) + " " + rest; }
+  function rest(home) { return [possessive(home ? H : A) + " rest", a === 0 ? "played the day before" : num(a, "day off", "days off")]; }
+  function trip(home) { return zero ? [side(home, "did not travel"), ""] : [possessive(home ? H : A) + " trip in", km(a)]; }
+  function zone(home) { return zero ? [side(home, "kept its time zone"), ""] : [side(home, "changed time zone"), num(a, "hour", "hours") + (v > 0 ? " east" : " west")]; }
+  function climb(home) { return zero ? [side(home, "kept its altitude"), ""] : [side(home, "changed altitude"), metres(a) + (v > 0 ? " up" : " down")]; }
+  function yes(home, words, not) { return [side(home, v ? words : not), ""]; }
+  function record(home) { return [possessive(home ? H : A) + " record", pct(a) + " of games won"]; }
+  function streak(home) { return Math.round(a) < 1 ? [possessive(home ? H : A) + " current run", "no streak"] : [side(home, v > 0 ? "is on a winning run" : "is on a losing run"), num(a, "game", "games") + " in a row"]; }
+  function elo(home) { return [possessive(home ? H : A) + " strength", Math.round(a).toLocaleString("en-GB") + " Elo in the model"]; }
+  function out(home) { return [possessive(home ? H : A) + " absences", zero ? "none" : num(a, "min", "min") + " a game"]; }
+  var F = {
+    "Rest advantage (days)": ["Rest compared", function () { return more("had more rest", "Same rest", num(a, "day", "days") + " more"); }],
+    "Home rest (days)": [possessive(H) + " rest", function () { return rest(true); }],
+    "Away rest (days)": [possessive(A) + " rest", function () { return rest(false); }],
+    "Home back-to-back": [possessive(H) + " back-to-back", function () { return yes(true, "played yesterday", "did not play yesterday"); }],
+    "Away back-to-back": [possessive(A) + " back-to-back", function () { return yes(false, "played yesterday", "did not play yesterday"); }],
+    "Home travel into game (1,000 km)": [possessive(H) + " trip in", function () { return trip(true); }],
+    "Away travel into game (1,000 km)": [possessive(A) + " trip in", function () { return trip(false); }],
+    "Travel advantage (1,000 km)": ["Travel compared", function () { return zero ? ["Same travel", ""] : [(v > 0 ? A : H) + " travelled further", km(a) + " more"]; }],
+    "Home time-zone change (hrs)": [possessive(H) + " time zones", function () { return zone(true); }],
+    "Away time-zone change (hrs)": [possessive(A) + " time zones", function () { return zone(false); }],
+    "Time-zone advantage (hrs)": ["Time zones compared", function () { return ["Time zones compared", zero ? "the same" : num(a, "hour", "hours") + " apart"]; }],
+    "Games previous 7 days, difference": ["Games in the last 7 days", function () { return more("played more", "Same games in 7 days", num(a, "game", "games") + " more in 7 days"); }],
+    "Games previous 14 days, difference": ["Games in the last 14 days", function () { return more("played more", "Same games in 14 days", num(a, "game", "games") + " more in 14 days"); }],
+    "Back-to-backs previous 14 days, difference": ["Back-to-backs in the last 14 days", function () { return more("had more back-to-backs", "Same back-to-backs", num(a, "", "").trim() + " more in 14 days"); }],
+    "Travel previous 7 days, difference (1,000 km)": ["Travel in the last 7 days", function () { return more("travelled more", "Same travel in 7 days", km(a) + " more in 7 days"); }],
+    "Travel previous 14 days, difference (1,000 km)": ["Travel in the last 14 days", function () { return more("travelled more", "Same travel in 14 days", km(a) + " more in 14 days"); }],
+    "Home 3-in-4": [possessive(H) + " 3 in 4", function () { return yes(true, "plays 3 in 4 days", "is not on 3 in 4"); }],
+    "Away 3-in-4": [possessive(A) + " 3 in 4", function () { return yes(false, "plays 3 in 4 days", "is not on 3 in 4"); }],
+    "Home 4-in-6": [possessive(H) + " 4 in 6", function () { return yes(true, "plays 4 in 6 days", "is not on 4 in 6"); }],
+    "Away 4-in-6": [possessive(A) + " 4 in 6", function () { return yes(false, "plays 4 in 6 days", "is not on 4 in 6"); }],
+    "Venue elevation (1,000 m)": ["Altitude of the arena", function () { return ["Altitude of the arena", metres(a)]; }],
+    "Home elevation change (1,000 m)": [possessive(H) + " change in altitude", function () { return climb(true); }],
+    "Away elevation change (1,000 m)": [possessive(A) + " change in altitude", function () { return climb(false); }],
+    "High-altitude venue": ["High-altitude arena", function () { return [v ? "High-altitude arena" : "Normal altitude", ""]; }],
+    "Neutral site": ["Neutral arena", function () { return [v ? "Played at a neutral arena" : "Not at a neutral arena", ""]; }],
+    "Home win % before": [possessive(H) + " record", function () { return record(true); }],
+    "Away win % before": [possessive(A) + " record", function () { return record(false); }],
+    "Win % difference": ["Record compared", function () { return more("wins more often", "Same record", pct(a) + " more games won"); }],
+    "Home streak": [possessive(H) + " current run", function () { return streak(true); }],
+    "Away streak": [possessive(A) + " current run", function () { return streak(false); }],
+    "Streak difference": ["Current run compared", function () { return more("is on the better run", "A similar run", ""); }],
+    "Last-10 win % difference": ["Last ten games compared", function () { return more("has the better last ten", "Same last ten games", pct(a) + " more won"); }],
+    "Scoring margin difference": ["Scoring margin", function () { return more("has the better margin", "Same scoring margin", num(a, "point", "points") + " a game"); }],
+    "Home Elo": [possessive(H) + " strength", function () { return elo(true); }],
+    "Away Elo": [possessive(A) + " strength", function () { return elo(false); }],
+    "Elo difference": ["Strength compared", function () { return more("is stronger", "Equal on strength", Math.round(a) + " Elo, with home court"); }],
+    "Home minutes unavailable": [possessive(H) + " absences", function () { return out(true); }],
+    "Away minutes unavailable": [possessive(A) + " absences", function () { return out(false); }],
+    "Availability advantage (minutes)": ["Absences compared", function () { return zero ? ["Same absences", ""] : [(v > 0 ? A : H) + " has more absences", num(a, "min", "min") + " a game more"]; }],
+    "Players out, difference": ["Players out", function () { return zero ? ["Same number of players out", ""] : [(v > 0 ? A : H) + " has more players out", num(a, "player", "players") + " more"]; }],
+    "Elo difference x rest advantage": ["Strength and rest", null],
+    "Win % difference x rest advantage": ["Record and rest", null],
+    "Elo difference x availability advantage": ["Strength and absences", null],
+    "Rest advantage x travel advantage": ["Rest and travel", null],
+    "Win % difference x streak difference": ["Record and current run", null]
+  }[name];
+  if (!F) return null;
+  if (!F[1]) return [F[0], "the two together"];
+  return v == null ? [F[0], "not known yet"] : F[1]();
+}
+/* The five factors that pushed most, whatever the direction. */
+function mainFactors(rows, n) {
+  return rows.slice().sort(function (a, b) { return Math.abs(b.shap) - Math.abs(a.shap); }).slice(0, n || 5);
+}
 /* The arrows, exactly as in the prediction app: SHAP values for a home
    win, highest at the top, lowest at the bottom. x is [factor, value, SHAP]. */
 function forceRows(factors, p) {
@@ -1040,7 +1127,7 @@ function forceRows(factors, p) {
         " typically by about 80 points. Both are right; they are not the" +
         " same rating.";
     }
-    return { name: name, meaning: meaning, value: factorValue(x[1], f[2]), shap: x[2] };
+    return { key: f[0], raw: x[1], name: name, meaning: meaning, value: factorValue(x[1], f[2]), shap: x[2] };
   }).sort(function (a, b) { return b.shap - a.shap; });
 }
 
@@ -1206,6 +1293,7 @@ if (typeof module !== "undefined" && module.exports) {
     addDays, seasonForDate, awayFromBase, stretchRows, stretchSummary, stretchLeague,
     sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
     indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups,
+    COMPARE_LEVEL, plainFactor, mainFactors,
     isTired, nightOf, nightCost, nightCounts, nightTable, signed, HOME_WINS,
     injuryEvents, cleanReason, playerKey, isNewInjury, justBack, nameList };
 }
@@ -1301,6 +1389,7 @@ var state = {
   player: null, lastN: 82, measure: "load",
   conf: "All", whose: "own", restLoc: "All", luckSpan: "all", luckSort: null, back: null, travelTeam: null,
   whyTeam: null, boxTeam: null, restView: "summary",
+  opponents: false, allFactors: false, folds: {},
   tableFilter: "All", tableSearch: "", tableSort: null,
   leagueSort: null, restSort: null,
   prevSeason: null, prevLoading: null, prevLoadingKey: null,
@@ -1841,11 +1930,11 @@ var GLOSSARY = [
   ["Two or more days less rest","Games where the opponent had at least two more rest days than this team."],
   ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
   ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule. Changing Weights does not change it."],
-  ["SHAP contribution","How far one factor pushed this prediction. In the arrows on Game, right helps the home team and left helps the away team; longer means it mattered more. It shows what the model leaned on, not proof that the factor caused the result."],
+  ["SHAP contribution","How far one factor pushed this prediction. In the arrows on Game, right helps the home team and left helps the away team; longer means it mattered more. Select an arrow to see its SHAP number. It shows what the model leaned on, not proof that the factor caused the result."],
   ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
-  ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update. The Elo in the Game comparison restarts at 1500 every season. The win-chance model carries its Elo over from last season, so its arrows say Home Elo (model) and Away Elo (model) and the numbers differ, typically by about 80 points."],
+  ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update. The Elo in the Game comparison restarts at 1500 every season. The win-chance model carries its Elo over from last season, so the strength rating in its arrows differs, typically by about 80 points."],
   ["Player load","Exposure in one game, 0 to 100: minutes played multiplied by a rest factor, divided by 240 and multiplied by 100, capped at 100. The rest is the player's own rest days before the game, not the team's: no rest day (back-to-back) counts 5, one day 4, two days 3.5, three days 2, four days 1.5, five or more days 1. So 36 minutes on a back-to-back scores 75, and the same 36 minutes after two rest days scores 52.5. A score of 100 means 48 minutes with no rest day. Travel, time zones and injuries do not enter it. Exposure, not risk."],
   ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
   ["Availability","Players listed Out, Doubtful or Questionable on the newest official report; day-to-day (DTD) in the feed is shown as Questionable. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],
@@ -2304,12 +2393,12 @@ function exportSvgPng(svgString, name) {
   if (!svgString) { toast("No chart to export yet"); return; }
   var styles = "<style>" +
     ".chart-grid{stroke:#efe7d9}" +
-    ".chart-band{fill:rgba(169,58,38,.10)}" +
-    ".chart-month{fill:rgba(36,90,122,.08)}" +
-    ".chart-today{stroke:#245a7a;stroke-dasharray:4 3}" +
-    ".chart-team{fill:none;stroke:#1d2422;stroke-width:2.6}" +
-    ".chart-opp{fill:none;stroke:#245a7a;stroke-width:2;stroke-dasharray:6 4}" +
-    ".chart-hot{fill:#a93a26}.chart-hit{fill:transparent}" +
+    ".chart-peak{stroke:#1d2422;stroke-width:1.5;fill:none}.chart-tired{fill:#1d2422}" +
+    ".chart-month{fill:rgba(29,36,34,.07)}" +
+    ".chart-today{stroke:#56605b;stroke-dasharray:4 3}" +
+    ".chart-team{fill:none;stroke:#1d2422;stroke-width:2}" +
+    ".chart-opp{fill:none;stroke:#8a7650;stroke-width:2;stroke-dasharray:6 4}" +
+    ".chart-hit{fill:transparent}.svg-strong{font-size:13px;font-weight:700;fill:#1d2422;font-family:Inter,system-ui,sans-serif}" +
     ".svg-label{font-size:13px;fill:#56605b;font-family:Inter,system-ui,sans-serif}" +
     "</style>";
   var standalone = svgString.replace(/<svg([^>]*)>/,
@@ -2375,8 +2464,43 @@ function bindCommon(root) {
       openTiredHelp(teamRows(at[0]).filter(function (r) { return at[1] && r.game_date_local === at[1]; })[0]);
     });
   });
+  root.querySelectorAll("[data-fold]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var card = b.parentNode, on = !card.classList.contains("fold-open");
+      state.folds[b.getAttribute("data-fold")] = on;
+      card.classList.toggle("fold-open", on); b.setAttribute("aria-expanded", on);
+      if (on) markSwipe(card);
+    });
+  });
+  markSwipe(root);
   var retry = root.querySelector("#retry-load");
   if (retry) retry.addEventListener("click", loadSeason);
+}
+/* A column title with a short form for the phone. */
+function twoLabels(label, short) {
+  return short ? '<span class="wide-only">' + esc(label) + '</span><span class="short-only">' + esc(short) + "</span>" : esc(label);
+}
+/* A card that is one line on a phone until it is tapped. On a wider screen
+   it is a normal card: the line is hidden and the content always shows. */
+function foldHtml(key, title, line, inner, cls, open) {
+  var on = state.folds[key] != null ? state.folds[key] : !!open;
+  return '<section class="card fold' + (cls ? " " + cls : "") + (on ? " fold-open" : "") + '"><button type="button" class="fold-head" data-fold="' + key +
+    '" aria-expanded="' + on + '" aria-controls="fold-' + key + '"><span><strong>' + esc(title) + "</strong><small>" + esc(line) +
+    '</small></span></button><div class="fold-body" id="fold-' + key + '">' + inner + "</div></section>";
+}
+/* Fades the right edge of a table that is wider than the screen, and says
+   so above it, until the user has reached the end. */
+function markSwipe(root) {
+  root.querySelectorAll(".table-wrap,.heatmap-wrap").forEach(function (w) {
+    var tip = w.previousElementSibling;
+    if (!tip || !tip.classList.contains("swipe-tip")) {
+      tip = document.createElement("p"); tip.className = "swipe-tip"; tip.textContent = "Swipe the table for more ›";
+      w.parentNode.insertBefore(tip, w);
+      w.addEventListener("scroll", check, { passive: true });
+    }
+    function check() { w.classList.toggle("has-more", w.scrollWidth - w.clientWidth - w.scrollLeft > 4); }
+    check(); tip.hidden = !w.classList.contains("has-more");
+  });
 }
 /* A Tired or Fresh tag. It is a button: it opens the explanation, and
    starts with this game when a game row is given. */
@@ -2495,7 +2619,7 @@ function stretchRouteHtml(rows, from, days) {
     if (r.prevLat != null && r.venue_lat != null &&
         normCity(r.prevCity) !== normCity(r.venue_city))
       routes.push({ from: [+r.prevLat, +r.prevLon], to: [+r.venue_lat, +r.venue_lon],
-        cls: "map-route-blue" });
+        cls: "map-route-mine" });
     var last = stops[stops.length - 1];
     if (last && last.city === venueLabel(r)) last.rows.push(r);
     else stops.push({ city: venueLabel(r), rows: [r] });
@@ -2739,45 +2863,62 @@ function winCardHtml(g, o) {
   return head + '<div class="win-bar" role="img" aria-label="' + esc(shortName(g.team) + " " + mine +
       "%, " + shortName(g.opponent) + " " + (100 - mine) + "%") + '">' +
     '<span class="win-mine" style="width:' + mine + '%"></span></div>' +
-    '<div class="win-ends"><span><strong>' + mine + "%</strong>" + esc(shortName(g.team)) +
-    "</span><span>" + esc(shortName(g.opponent)) + "<strong>" + (100 - mine) + "%</strong></span></div>" +
+    '<div class="win-ends"><span>' + logoHtml(g.team, "badge-sm") + "<strong>" + mine + "%</strong><em>" + esc(shortName(g.team)) +
+    "</em></span><span><em>" + esc(shortName(g.opponent)) + "</em><strong>" + (100 - mine) + "%</strong>" + logoHtml(g.opponent, "badge-sm") + "</span></div>" +
     '<p class="note">' + esc(note) + "</p>" +
     forceHtml(p, home, away, g.team);
 }
 /* The force plot. Right always helps the home team, left the away team.
-   Colours are the ones used on the rest of this screen: blue for the
-   chosen team, red for the opponent. */
+   Black is the chosen team, tan the opponent. The five longest arrows show;
+   the button brings in the rest at their place in the order. */
 function forceHtml(p, home, away, chosen) {
-  var rows = forceRows(state.predictions.factors, p);
+  var rows = forceRows(state.predictions.factors, p), big = mainFactors(rows, 5), small = rows.length - big.length;
   var max = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.shap); }).concat([0.0001]));
-  var side = { up: home.team === chosen ? "force-blue" : "force-red",
-               down: away.team === chosen ? "force-blue" : "force-red" };
-  var H = esc(shortName(home.team)), A = esc(shortName(away.team));
+  var side = { up: home.team === chosen ? "force-mine" : "force-theirs",
+               down: away.team === chosen ? "force-mine" : "force-theirs" };
+  var H = shortName(home.team), A = shortName(away.team);
   return '<h4 class="force-title">What moved this prediction</h4>' +
-    '<p class="note">Highest push towards ' + H + " at the top, highest push towards " + A +
-    " at the bottom. A longer arrow mattered more to the model. Select one to see what it means.</p>" +
-    '<div class="force">' + rows.map(function (r) {
-      var up = r.shap >= 0;
-      var tip = r.name + " = " + r.value + ". SHAP " + (up ? "+" : "") + r.shap.toFixed(3) +
-        ", a push towards " + shortName(up ? home.team : away.team) + ". " + r.meaning;
-      return '<button type="button" class="force-row" data-tip="' + esc(tip) + '" aria-label="' + esc(tip) +
-        '"><span class="force-name">' + esc(r.name) + " = " + esc(r.value) + "</span>" +
+    '<div class="force' + (state.allFactors ? " force-all" : "") + '" id="force">' + rows.map(function (r) {
+      var up = r.shap >= 0, words = plainFactor(r.key, r.raw, H, A) || [r.name, r.value];
+      var tip = "It pushed the prediction towards " + (up ? H : A) + ".";
+      var model = "In the model: " + r.name + " = " + r.value + ", SHAP " + (up ? "+" : "") + r.shap.toFixed(3) + ".";
+      return '<button type="button" class="force-row' + (big.indexOf(r) < 0 ? " force-small" : "") + '" data-title="' + esc(words[0]) + '" data-tip="' + esc(tip) +
+        '" data-model="' + esc(model) + '" data-meaning="' + esc(r.meaning) + '"><span class="force-name">' + esc(words[0]) + (words[1] ? "<small>" + esc(words[1]) + "</small>" : "") +
+        '<span class="sr-only">, helps ' + esc(up ? H : A) + "</span></span>" +
         '<span class="force-track"><i class="force-arrow ' + (up ? "force-up " + side.up
           : "force-down " + side.down) + '" style="width:' +
         (50 * Math.abs(r.shap) / max).toFixed(1) + '%"></i></span></button>';
     }).join("") +
-    '<div class="force-axis"><span></span><span class="force-ticks">' +
-    [-max, -max / 2, 0, max / 2, max].map(function (t) { return "<i>" + t.toFixed(2) + "</i>"; }).join("") +
-    '</span><span></span><span class="force-ends"><b>← ' + A + " win</b><b>" + H + " win →</b></span>" +
-    '<span></span><span class="force-caption">SHAP contribution</span></div></div>' +
-    '<p class="force-tip" id="force-tip" aria-live="polite">Select an arrow to see what it means.</p>';
+    '<div class="force-axis"><span></span><span class="force-ends"><b>← ' + twoLabels("Helps " + A, away.team) + "</b><b>" + twoLabels("Helps " + H, home.team) + " →</b></span></div></div>" +
+    (small ? '<button type="button" class="btn btn-ghost force-more" id="force-more" aria-expanded="' + state.allFactors + '" aria-controls="force" data-n="' + small + '">' +
+      forceMoreText(small) + "</button>" : "") +
+    '<p class="force-tip" id="force-tip" aria-live="polite" hidden></p>';
+}
+function forceMoreText(n) {
+  return state.allFactors ? "Show only the biggest" : n === 1 ? "Show 1 smaller one" : "Show the " + n + " smaller ones";
 }
 function bindForce(el) {
+  var mouse = window.matchMedia("(hover:hover)").matches, open = null;
   el.querySelectorAll(".force-row").forEach(function (b) {
-    function show() { $("force-tip").textContent = b.getAttribute("data-tip"); }
-    b.addEventListener("mouseenter", show);
-    b.addEventListener("focus", show);
-    b.addEventListener("click", show);
+    function show() {
+      var tip = $("force-tip");
+      tip.hidden = false;
+      tip.innerHTML = "<strong>" + esc(b.dataset.title) + "</strong> " + esc(b.dataset.tip) + "<small>" + esc(b.dataset.model) +
+        '<span class="wide-only"> ' + esc(b.dataset.meaning) + "</span></small>";
+    }
+    if (mouse) { b.addEventListener("mouseenter", show); b.addEventListener("focus", show); }
+    b.addEventListener("click", function () {
+      if (mouse) return show();
+      var again = open === b; open = again ? null : b; /* on a touch screen a second tap closes it */
+      if (again) $("force-tip").hidden = true; else show();
+    });
+  });
+  var more = $("force-more");
+  if (more) more.addEventListener("click", function () {
+    state.allFactors = !state.allFactors;
+    $("force").classList.toggle("force-all", state.allFactors);
+    more.setAttribute("aria-expanded", state.allFactors);
+    more.textContent = forceMoreText(+more.dataset.n);
   });
 }
 
@@ -2811,7 +2952,7 @@ function loadModelCard() {
     h += '<section class="card"><h3>What the model learns from</h3>' +
       '<p class="note">How well each version separates winners from losers. 50 is a coin flip, 100 is perfect.</p>' +
       c.versions.map(function (v) {
-        return '<div class="ver-row"><span>' + esc(v.name) + '</span><span class="factor-track"><i class="bar-easy" style="width:' +
+        return '<div class="ver-row"><span>' + esc(v.name) + '</span><span class="factor-track"><i class="bar-mine" style="width:' +
           Math.max(1, (100 * v.auc - 50) * 2) + '%"></i></span><strong>' + fmt(100 * v.auc) + "</strong></div>";
       }).join("") + '<p class="model-point">On its own, the schedule is close to a coin flip. ' +
       "It matters for how tired a team is, but it rarely decides who wins.</p></section></div>";
@@ -2857,113 +2998,113 @@ function teamMonths(rows) {
       games: vals.length };
   });
 }
+/* One bar per game, 0 to 100, in the colours of the tiles. The line is
+   the average of the last games, the squares below are the tired nights. */
 function trendSvg(rows, opts) {
   opts = opts || {};
-  /* On a phone the 760-wide viewBox shrinks 13px labels to about 6px.
-     Draw at phone width instead so labels stay near their stated size;
-     export passes width 760 explicitly. */
+  if (!rows.length) return "";
+  /* Drawn at phone width on a phone, so that the labels keep their size;
+     export passes width 760. */
   var W = opts.width || (window.innerWidth < 700 ? 380 : 760);
-  var H = 300, padL = 40, padR = 14, padT = 26, padB = 34;
-  var vals = [];
-  rows.forEach(function (r) {
-    if (r.movIndex > 0) vals.push(r.movIndex);
-    if (r.oppMovIndex > 0) vals.push(r.oppMovIndex);
-    /* Hot dots sit at the game's own density, so the scale must
-       reach them or they would draw above the plot. */
-    if (r.index >= HOT) vals.push(r.index);
-  });
-  if (!vals.length) return "";
-  var lo = Math.max(0, Math.floor((Math.min.apply(null, vals) - 5) / 5) * 5);
-  var hi = Math.min(100, Math.ceil((Math.max.apply(null, vals) + 5) / 5) * 5);
-  function X(i) { return padL + (rows.length === 1 ? (W - padL - padR) / 2
-    : i / (rows.length - 1) * (W - padL - padR)); }
-  function Y(v) { return padT + (hi - v) / Math.max(1, hi - lo) * (H - padT - padB); }
+  var H = 300, padL = 32, padR = 6, padT = 40, padB = 48, slot = (W - padL - padR) / rows.length;
+  function X(i) { return padL + (i + 0.5) * slot; }
+  function Y(v) { return padT + (100 - v) / 100 * (H - padT - padB); }
   var h = "";
-  for (var v = lo; v <= hi; v += 10) {
-    h += '<line x1="' + padL + '" y1="' + Y(v) + '" x2="' + (W - padR) + '" y2="' +
-      Y(v) + '" class="chart-grid"/><text x="' + (padL - 8) + '" y="' + (Y(v) + 4) +
+  [0, 25, 50, 75, 100].forEach(function (v) {
+    h += '<line x1="' + padL + '" y1="' + Y(v) + '" x2="' + (W - padR) + '" y2="' + Y(v) +
+      '" class="chart-grid"/><text x="' + (padL - 7) + '" y="' + (Y(v) + 4) +
       '" text-anchor="end" class="svg-label">' + v + "</text>";
+  });
+  var bottom = H - padB;
+  if (state.month) {
+    var inMonth = rows.map(function (r, i) { return r.game_date_local.slice(0, 7) === state.month ? i : -1; })
+      .filter(function (i) { return i >= 0; });
+    if (inMonth.length)
+      h += '<rect x="' + (X(inMonth[0]) - slot / 2).toFixed(1) + '" y="' + padT + '" width="' +
+        (inMonth.length * slot).toFixed(1) + '" height="' + (bottom - padT) + '" class="chart-month"/>';
   }
-  /* red band behind the seven games ending at the highest average */
-  var hiIdx = -1, hiVal = -1;
+  var gap = slot > 6 ? 1.5 : 0.8;
+  rows.forEach(function (r, i) {
+    var y = Math.min(Y(r.index), bottom - 2), x = X(i) - slot / 2 + gap / 2, w = slot - gap;
+    h += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' +
+      (bottom - y).toFixed(1) + '" fill="' + tileColor(r.index) + '"/>';
+    if (isTired(r.profile))
+      h += '<rect x="' + x.toFixed(1) + '" y="' + (bottom + 5) + '" width="' + w.toFixed(1) + '" height="7" class="chart-tired"/>';
+  });
+  function line(field) {
+    return rows.map(function (r, i) { return r[field] > 0 ? X(i).toFixed(1) + "," + Y(r[field]).toFixed(1) : null; })
+      .filter(Boolean).join(" ");
+  }
+  if (state.opponents) h += '<polyline points="' + line("oppMovIndex") + '" class="chart-opp"/>';
+  h += '<polyline points="' + line("movIndex") + '" class="chart-team"/>';
+  /* the games at 80 and up carry their number */
+  var lastHot = -99;
+  rows.forEach(function (r, i) {
+    if (r.index < HOT || X(i) - lastHot < 18) return;
+    lastHot = X(i);
+    h += '<text x="' + X(i).toFixed(1) + '" y="' + (Y(r.index) - 5).toFixed(1) + '" text-anchor="middle" class="svg-strong">' + r.index + "</text>";
+  });
+  /* the hardest run of games: a line above the bars, with its name */
+  var hiIdx = -1, hiVal = 0;
   rows.forEach(function (r, i) { if (r.movIndex > hiVal) { hiVal = r.movIndex; hiIdx = i; } });
   if (hiIdx >= 0) {
-    var startIdx = Math.max(0, hiIdx - state.rolling + 1);
-    h += '<rect x="' + X(startIdx).toFixed(1) + '" y="' + padT + '" width="' +
-      Math.max(4, X(hiIdx) - X(startIdx)).toFixed(1) + '" height="' + (H - padT - padB) +
-      '" class="chart-band"/>';
-  }
-  if (state.month) {
-    var inMonth = rows.map(function (r, i) {
-      return r.game_date_local.slice(0, 7) === state.month ? i : -1;
-    }).filter(function (i) { return i >= 0; });
-    if (inMonth.length)
-      h += '<rect x="' + X(inMonth[0]).toFixed(1) + '" y="' + padT + '" width="' +
-        Math.max(4, X(inMonth[inMonth.length - 1]) - X(inMonth[0])).toFixed(1) +
-        '" height="' + (H - padT - padB) + '" class="chart-month"/>';
+    var x1 = X(Math.max(0, hiIdx - state.rolling + 1)) - slot / 2, x2 = X(hiIdx) + slot / 2;
+    var words = "Hardest " + state.rolling + " games", half = words.length * 3.5;
+    h += '<path d="M' + x1.toFixed(1) + " 22v-5H" + x2.toFixed(1) + 'v5" class="chart-peak"/><text x="' +
+      Math.max(padL + half, Math.min(W - padR - half, (x1 + x2) / 2)).toFixed(1) +
+      '" y="12" text-anchor="middle" class="svg-label">' + words + "</text>";
   }
   var todayMs = parseDate(todayIso());
   var todayIdx = rows.findIndex(function (r) { return r._ms >= todayMs; });
-  if (todayIdx >= 0 && rows[0]._ms <= todayMs)
-    h += '<line x1="' + X(todayIdx).toFixed(1) + '" y1="' + padT + '" x2="' +
-      X(todayIdx).toFixed(1) + '" y2="' + (H - padB) + '" class="chart-today"/>' +
-      '<text x="' + (X(todayIdx) + 4).toFixed(1) + '" y="' + (padT - 8) +
-      '" class="svg-label">Today</text>';
-  function line(get) {
-    return rows.map(function (r, i) {
-      var val = get(r);
-      return val > 0 ? X(i).toFixed(1) + "," + Y(val).toFixed(1) : null;
-    }).filter(Boolean).join(" ");
+  if (todayIdx >= 0 && rows[0]._ms <= todayMs) {
+    var tx0 = X(todayIdx) - slot / 2;
+    h += '<line x1="' + tx0.toFixed(1) + '" y1="' + (padT - 12) + '" x2="' + tx0.toFixed(1) + '" y2="' + bottom +
+      '" class="chart-today"/><text x="' + (tx0 + (tx0 > W - 60 ? -5 : 5)).toFixed(1) + '" y="' + (padT - 3) + '"' +
+      (tx0 > W - 60 ? ' text-anchor="end"' : "") + ' class="svg-label">Today</text>';
   }
-  h += '<polyline points="' + line(function (r) { return r.oppMovIndex; }) +
-    '" class="chart-opp"/>';
-  h += '<polyline points="' + line(function (r) { return r.movIndex; }) +
-    '" class="chart-team"/>';
-  rows.forEach(function (r, i) {
-    var hot = r.index >= HOT;
-    /* Every game gets a tap target, including the first rolling-1
-       games whose average does not exist yet (the missing 30 Oct).
-       Hot games draw their red dot at their own density, not on the
-       average line; the invisible hit circle sits on the average
-       where there is one, else on the game itself. */
-    var hitY = r.movIndex > 0 ? Y(r.movIndex) : Y(r.index);
-    var label = fmtDate(r.game_date_local) + " " + fixtureLabel(r) +
-      " · density " + r.index +
-      (r.movIndex > 0 ? " · " + state.rolling + "-game " + fmt(r.movIndex, 1) : "");
-    h += '<circle cx="' + X(i).toFixed(1) + '" cy="' + hitY.toFixed(1) +
-      '" r="8" class="chart-hit" tabindex="0" role="button" data-open-game="' +
-      r.game_date_local + '" aria-label="' + esc(label) + '"><title>' +
-      esc(label) + "</title></circle>";
-    if (hot) {
-      h += '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(r.index).toFixed(1) +
-        '" r="5" class="chart-hot" pointer-events="none"><title>' +
-        esc(label) + "</title></circle>";
-      /* The tap target must sit on the red dot itself, not only down
-         on the average line. Mouse/touch only: the average-line hit
-         circle above is the keyboard stop for this game. */
-      h += '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(r.index).toFixed(1) +
-        '" r="12" class="chart-hit" tabindex="-1" aria-hidden="true" ' +
-        'data-open-game="' + r.game_date_local + '"><title>' +
-        esc(label) + "</title></circle>";
-    }
-  });
   var seen = {}, lastX = -999;
   rows.forEach(function (r, i) {
     var m = r.game_date_local.slice(0, 7);
     if (seen[m]) return; seen[m] = 1;
-    var tx = Math.max(padL + 16, Math.min(W - padR - 16, X(i)));
-    if (tx - lastX < (W < 700 ? 42 : 60)) return;
-    lastX = tx;
-    h += '<text x="' + tx.toFixed(1) + '" y="' + (H - 10) +
-      '" text-anchor="middle" class="svg-label">' +
-      monthName(r._ms).slice(0, 3) + "</text>";
+    if (X(i) - lastX < 36) return;
+    lastX = X(i);
+    h += '<text x="' + (X(i) - slot / 2).toFixed(1) + '" y="' + (H - 10) + '" class="svg-label">' + monthName(r._ms).slice(0, 3) + "</text>";
   });
-  var peak = hiIdx >= 0 ? rows[hiIdx] : null;
-  var aria = "Density trend for " + TEAM_NAME[state.team] + ". " +
-    (peak ? "The toughest stretch peaks at " + fmt(hiVal, 1) + " on " +
-      fmtDate(peak.game_date_local) + "." : "");
-  return '<svg class="chart-svg" id="trend-chart" viewBox="0 0 ' + W + " " + H +
-    '" role="img" aria-label="' + esc(aria) + '">' + h + "</svg>";
+  h += '<rect id="bar-pick" class="chart-pick" x="0" y="' + padT + '" width="' + slot.toFixed(1) + '" height="' + (bottom - padT) + '" visibility="hidden"/>';
+  return '<svg class="chart-svg" id="trend-chart" viewBox="0 0 ' + W + " " + H + '" data-left="' + padL + '" data-slot="' + slot + '" aria-hidden="true">' + h + "</svg>";
+}
+function barText(r) {
+  return fmtDate(r.game_date_local) + ", " + fixtureLabel(r) + ". Density " + r.index + ", " + restLabel(r).toLowerCase() +
+    (isTired(r.profile) ? " (tired)" : "") + ".";
+}
+/* Pointing at a bar, dragging a finger or the arrow keys pick a game. A
+   mouse click or Enter opens it; on a touch screen the button does. */
+function bindBars(rows) {
+  var box = $("season-bars"), svg = $("trend-chart"), read = $("bar-read"), at = -1;
+  if (!box || !svg) return;
+  var mouse = window.matchMedia("(hover:hover)").matches, left = +svg.dataset.left, slot = +svg.dataset.slot;
+  function pick(i) {
+    at = Math.max(0, Math.min(rows.length - 1, i));
+    var r = rows[at], mark = $("bar-pick");
+    mark.setAttribute("x", (left + at * slot).toFixed(1)); mark.setAttribute("visibility", "visible");
+    box.setAttribute("aria-valuenow", at + 1); box.setAttribute("aria-valuetext", barText(r));
+    read.innerHTML = "<span>" + esc(barText(r)) + '</span><button type="button" class="link-btn" id="bar-open">Open game ›</button>';
+    $("bar-open").addEventListener("click", open);
+  }
+  function open() { if (at >= 0) openGame(state.team, rows[at].game_date_local); }
+  function under(e) {
+    var q = svg.getBoundingClientRect();
+    return Math.floor(((e.clientX - q.left) / q.width * svg.viewBox.baseVal.width - left) / slot);
+  }
+  box.addEventListener("pointermove", function (e) { var i = under(e); if (i !== at) pick(i); });
+  box.addEventListener("pointerdown", function (e) { pick(under(e)); });
+  box.addEventListener("click", function () { if (mouse) open(); });
+  box.addEventListener("keydown", function (e) {
+    var from = at < 0 ? Math.max(0, rows.findIndex(function (r) { return r._ms >= parseDate(todayIso()); })) : at;
+    var to = { ArrowRight: at < 0 ? from : from + 1, ArrowLeft: at < 0 ? from : from - 1, Home: 0, End: rows.length - 1 }[e.key];
+    if (to != null) { e.preventDefault(); pick(to); }
+    else if (e.key === "Enter") open();
+  });
 }
 function calendarHtml(rows) {
   var month = state.month;
@@ -3356,9 +3497,12 @@ function renderTeam(el) {
         return withNightTag(r, '<button type="button" class="tile' + (b2b ? " tile-b2b" : "") +
           '" data-open-game="' + r.game_date_local + '" style="background:' +
           tileColor(r.index) + '"><small>' + fmtDate(r.game_date_local) + "</small>" +
-          "<span>" + (r.is_home ? "" : "at ") + esc(r.opponent) + "</span>" +
-          "<strong>" + r.index + "</strong><small>Difficulty " + r.difficulty + "</small>" +
-          "<small>" + esc(restLabel(r)) + "</small><small>" +
+          '<span>' + (r.is_home ? '<i class="short-only">vs </i>' : "at ") + '<i class="wide-only">' + esc(r.opponent) +
+          '</i><i class="short-only">' + esc(shortName(r.opponent)) + "</i></span>" +
+          "<strong>" + r.index + '</strong><small class="short-only">' + esc(restLabel(r)) + ", " +
+          (r.travel_distance_km == null ? "travel not listed" : +r.travel_distance_km ? fmtInt(r.travel_distance_km) + " km in" : "no travel") +
+          "</small><small>Difficulty " + r.difficulty + "</small>" +
+          '<small class="wide-only">' + esc(restLabel(r)) + '</small><small class="wide-only">' +
           (r.travel_distance_km == null ? "Travel not listed"
             : r.travel_distance_km ? fmtInt(r.travel_distance_km) + " km" : "No travel") +
           "</small>" + (cupLabel(r)
@@ -3371,7 +3515,7 @@ function renderTeam(el) {
 
   h += '<section class="card tf-card">' + tiredFreshHtml(rows) + "</section>";
 
-  h += '<section class="card">' + totalsHtml(rows) + "</section>";
+  h += foldHtml("totals", "Season totals", ordinal(myRank) + " hardest of 30, " + mine.b2b + " back-to-backs", totalsHtml(rows));
 
   /* season block */
   var seasonTitle = state.tabTeam === "trend" ? "How the season builds"
@@ -3381,13 +3525,14 @@ function renderTeam(el) {
       : (state.month ? "Games in " + monthName(parseDate(state.month + "-01"))
           : "All " + rows.filter(countsRegular).length + " games" +
             extraGamesLabel(rows));
-  h += '<section class="card season-card"><div class="block-head"><h3>' +
+  var part2 = h; h = "";
+  h += '<div class="block-head"><h3>' +
     esc(seasonTitle) + " " + infoBtn("Density", "density") + "</h3>" +
     segHtml("team-tab", [["trend","Trend"],["calendar","Calendar"],["table","Table"]],
       state.tabTeam) + "</div>";
   h += '<div class="season-grid"><div class="months" role="group" aria-label="Filter by month">' +
     '<button type="button" class="month-row' + (!state.month ? " active" : "") +
-    '" data-month=""><span>Season</span><span class="month-track"><i style="width:100%"></i></span>' +
+    '" data-month=""><span>' + twoLabels("Season", "All") + '</span><span class="month-track"><i style="width:100%"></i></span>' +
     "<strong>" + fmt(mine.avgIndex) + "</strong></button>" +
     months.map(function (m) {
       var w = Math.max(4, Math.min(100, (m.avg - monthBase) / 25 * 100));
@@ -3404,29 +3549,35 @@ function renderTeam(el) {
         ? "The toughest stretch peaks on " + fmtDate(peakRow.game_date_local) +
           " at " + fmt(peakRow.movIndex, 1) + "."
         : "Starts after game " + state.rolling + ".") +
-      '</p><label class="rolling-label">Average over ' +
+      '</p><span class="trend-set"><label class="opp-label"><input type="checkbox" id="opp-line"' + (state.opponents ? " checked" : "") +
+      '> Show opponents</label><label class="rolling-label">Average over ' +
       '<select id="rolling-select" aria-label="Average over how many games">' +
       [2,3,4,5,6,7,8,9,10,14,21,31].map(function (n) {
         return '<option value="' + n + '"' + (n === state.rolling ? " selected" : "") +
           ">" + n + " games</option>"; }).join("") +
       ( [2,3,4,5,6,7,8,9,10,14,21,31].indexOf(state.rolling) < 0
         ? '<option value="' + state.rolling + '" selected>' + state.rolling + " games</option>" : "") +
-      "</select></label></div>";
-    h += trendSvg(rows) ||
-      '<p class="empty-state">Starts after game ' + state.rolling + ".</p>";
-    h += '<p class="chart-key"><span><i class="key-team"></i>' + esc(shortName(state.team)) +
-      '</span><span><i class="key-opp"></i>Opponent on the day</span>' +
-      '<span><i class="key-hot"></i>Single games at ' + HOT + ' and up</span></p>';
+      "</select></label></span></div>";
+    h += '<div id="season-bars" class="season-bars" tabindex="0" role="slider" aria-label="Density of every game of ' + esc(TEAM_NAME[state.team]) +
+      '. Use the arrow keys, Enter opens the game." aria-valuemin="1" aria-valuemax="' + rows.length + '" aria-valuenow="1" aria-valuetext="No game selected">' +
+      trendSvg(rows) + "</div>";
+    h += '<p class="bar-read" id="bar-read" aria-live="polite"><span>' + (window.matchMedia("(hover:hover)").matches
+      ? "Point at a bar to see the game, click to open it." : "Tap a bar to see the game.") + "</span></p>";
+    h += '<p class="chart-key"><span>One bar per game, easier <i class="key-tiles"></i> harder</span><span><i class="key-tired"></i>Tired, played the day before</span>' +
+      '<span><i class="key-team"></i>Average of ' + state.rolling + " games</span>" +
+      (state.opponents ? '<span><i class="key-opp"></i>The same for the opponent of the day</span>' : "") + "</p>";
   } else if (state.tabTeam === "calendar") {
     h += calendarHtml(rows);
   } else {
     h += scheduleTableHtml(rows);
   }
-  h += "</div></div></section>";
+  h += "</div></div>";
+  h = part2 + foldHtml("season", "The season, game by game", "Chart, calendar and table", h, "season-card",
+    state.tabTeam !== "trend" || !!state.month);
 
   /* last row */
   h += '<div class="three-col">';
-  h += '<section class="card"><h3>Densest nights</h3><p class="note">' +
+  h += foldHtml("densest", "Densest nights", "Highest: " + densest[0].index + ", " + fixtureLabel(densest[0]), '<h3>Densest nights</h3><p class="note">' +
     (rows.some(function (r) { return r.index >= HOT; })
       ? "All games at " + HOT + " and up, densest first."
       : "No game reaches " + HOT + ", so these are the five densest.") + "</p>" +
@@ -3436,13 +3587,17 @@ function renderTeam(el) {
         fmtDate(r.game_date_local) + ", " + esc(restLabel(r).toLowerCase()) + "</small></span>" +
         '<span class="dense-score" style="background:' + tileColor(r.index) + '">' +
         r.index + "</span></button></li>";
-    }).join("") + "</ul></section>";
-  h += '<section class="card">' + restResultsHtml(rows) + "</section>";
-  h += '<section class="card">' + againstLastHtml(rows) + "</section>";
+    }).join("") + "</ul>");
+  h += foldHtml("rest", "Rest and results", "Games won and lost by days of rest", restResultsHtml(rows));
+  h += foldHtml("last", "Against last season", "Harder or easier than " + seasonLabel(state.season - 1), againstLastHtml(rows));
   h += "</div>";
 
   el.innerHTML = h;
   bindCommon(el);
+  bindBars(rows);
+  if ($("opp-line")) $("opp-line").addEventListener("change", function () {
+    state.opponents = this.checked; renderScreen(); if ($("opp-line")) $("opp-line").focus();
+  });
   $("copy-link").addEventListener("click", function () { copyLink(this); });
   if ($("open-stretch")) $("open-stretch").addEventListener("click", function () {
     state.scope = "stretch"; state.from = todayIso(); state.days = 14;
@@ -3501,36 +3656,26 @@ function tipoffLabel(g) {
     return fmtT.format(new Date(g.tipoff_utc));
   } catch (e) { return fmtDateLong(g.game_date_local); }
 }
+/* One row of the comparison. The bars show the numbers as they are. The
+   marked side gets a red number when it is the harder one, a black number
+   when it is the stronger team. No mark: about the same. */
 function compareRow(label, a, b, opts) {
   opts = opts || {};
   var base = opts.base || 0;
   var av = a == null ? null : +a, bv = b == null ? null : +b;
-  var marked = compareHarder(av, bv, opts);
-  var harderA = marked === "a", harderB = marked === "b";
-  /* Bar length follows hardness: for rest days fewer is harder, so
-     the bar inverts instead of rewarding the fresher team. */
-  function magnitude(v) {
-    if (v == null) return 0;
-    if (opts.lowerBetter)
-      return Math.max(av, bv) - v + 1;
-    return v - base;
+  var marked = compareHarder(av, bv, opts), mark = opts.better ? "cmp-best" : "cmp-hard";
+  var max = Math.max((av || 0) - base, (bv || 0) - base, 0.001);
+  function side(v, shown, where) {
+    var on = marked === (where === "left" ? "a" : "b");
+    var w = v == null || shown === "Opener" ? 0 : Math.max(0, Math.round(100 * (v - base) / max));
+    var val = '<span class="cmp-val cmp-' + where + '"><b' + (on ? ' class="' + mark + '"' : "") + ">" +
+      esc(shown) + (on ? '<span class="sr-only">, ' + (opts.better ? "stronger" : "harder") + "</span>" : "") + "</b></span>";
+    var bar = '<span class="cmp-bar cmp-' + where + '"><i' + (on ? ' class="' + mark + '"' : "") + ' style="width:' + w + '%"></i></span>';
+    return where === "left" ? val + bar : bar + val;
   }
-  var max = Math.max(magnitude(av), magnitude(bv), 1);
-  function bar(v, strong, side) {
-    var w = v == null ? 0 : Math.max(2, Math.round(100 * magnitude(v) / max));
-    return '<span class="cmp-bar cmp-' + side + '"><i class="' +
-      (strong ? "cmp-strong" : "cmp-faded") + '" style="width:' + w + '%"></i></span>';
-  }
-  return '<div class="cmp-row"><span class="cmp-val cmp-left' +
-    (harderA ? " cmp-win" : "") + '">' +
-    esc(opts.displayA != null ? opts.displayA
-      : opts.format ? opts.format(a) : fmt(a)) +
-    "</span>" + bar(av, harderA, "left") +
-    '<span class="cmp-label">' + esc(label) + "</span>" +
-    bar(bv, harderB, "right") +
-    '<span class="cmp-val cmp-right' + (harderB ? " cmp-win" : "") + '">' +
-    esc(opts.displayB != null ? opts.displayB
-      : opts.format ? opts.format(b) : fmt(b)) + "</span></div>";
+  function text(v, shown) { return shown != null ? shown : opts.format ? opts.format(v) : fmt(v); }
+  return '<div class="cmp-row">' + side(av, text(a, opts.displayA), "left") +
+    '<span class="cmp-label">' + esc(label) + "</span>" + side(bv, text(b, opts.displayB), "right") + "</div>";
 }
 function whyHtml(g, o) {
   var tri = state.whyTeam || g.team;
@@ -3829,7 +3974,7 @@ function renderGame(el) {
     (watched ? "Watching " + esc(shortName(state.team)) : "Watch " + esc(shortName(state.team))) +
     '</button><button type="button" class="btn btn-ghost" id="copy-link">Copy link</button></div></div>';
 
-  /* comparison: chosen team left (blue), opponent right (red) */
+  /* comparison: chosen team left, opponent right */
   function gamesInCount(tri, days) {
     return teamRows(tri).filter(function (r) {
       return r._ms <= g._ms && r._ms > g._ms - days * 86400000; }).length;
@@ -3838,10 +3983,10 @@ function renderGame(el) {
   h += '<section class="card compare-card"><div class="compare-head">' +
     '<div class="compare-team">' + logoHtml(g.team, "badge-md") +
     "<span><strong>" + esc(shortName(g.team)) + "</strong><small>" +
-    (g.is_home ? "Home" : "Away") + tiredPill(g) + "</small></span><strong class=\"compare-density\">" +
+    (g.is_home ? "Home" : "Away") + tiredPill(g) + '</small></span><strong class="compare-density" style="background:' + tileColor(g.index) + '">' +
     g.index + "</strong></div>" +
     '<span class="compare-mid">Density ' + infoBtn("Density", "density") + "</span>" +
-    '<div class="compare-team compare-away"><strong class="compare-density density-red">' +
+    '<div class="compare-team compare-away"><strong class="compare-density" style="background:' + tileColor(o.index) + '">' +
     o.index + "</strong><span><strong>" + esc(shortName(g.opponent)) + "</strong><small>" +
     (g.is_home ? "Away" : "Home") + tiredPill(o) + "</small></span>" + logoHtml(g.opponent, "badge-md") +
     "</div></div>";
@@ -3853,7 +3998,7 @@ function renderGame(el) {
   h += compareRow("Travel that day",
     g.travel_distance_km == null ? null : +g.travel_distance_km,
     o.travel_distance_km == null ? null : +o.travel_distance_km,
-    { format: function (v) {
+    { level: COMPARE_LEVEL.travel, format: function (v) {
         return v == null ? "Not listed" : v ? fmtInt(v) + " km" : "No travel"; } });
   h += compareRow("Time zones crossed", Math.abs(g.shift || 0), Math.abs(o.shift || 0));
   h += compareRow("Rest days",
@@ -3869,23 +4014,23 @@ function renderGame(el) {
   var sleepA = sleepOf(g), sleepB = sleepOf(o);
   if (sleepA && sleepB && (sleepA.night || sleepB.night))
     h += compareRow("Sleep from, about", sleepA.minutes, sleepB.minutes,
-      { displayA: sleepA.time, displayB: sleepB.time, level: 30 });
+      { displayA: sleepA.time, displayB: sleepB.time, level: COMPARE_LEVEL.sleep });
   h += compareRow("Games in 7 days", gamesInCount(g.team, 7), gamesInCount(g.opponent, 7));
-  h += compareRow("Games in 14 days", gamesInCount(g.team, 14), gamesInCount(g.opponent, 14));
+  h += compareRow("Games in 14 days", gamesInCount(g.team, 14), gamesInCount(g.opponent, 14), { level: COMPARE_LEVEL.fortnight });
   h += compareRow(state.rolling + "-game density",
     g.movIndex > 0 ? g.movIndex : null, o.movIndex > 0 ? o.movIndex : null,
-    { format: function (v) { return v == null ? "—" : fmt(v, 1); }, level: 2 });
+    { format: function (v) { return v == null ? "—" : fmt(v, 1); }, level: COMPARE_LEVEL.density });
   h += '<h4 class="cmp-group">Strength</h4>';
-  h += compareRow("Elo", g.eloBefore, o.eloBefore, { base: 1300, level: 10, better: true });
+  h += compareRow("Elo", g.eloBefore, o.eloBefore, { base: 1300, level: COMPARE_LEVEL.elo, better: true });
   h += compareRow("Last ten", g.formW, o.formW,
     { format: function (v) {
         var row = v === g.formW ? g : o;
-        return row.formW + " to " + row.formL; }, better: true });
+        return row.formW + " to " + row.formL; }, level: COMPARE_LEVEL.lastTen, better: true });
   h += compareRow("Win rate", g.winPctBefore, o.winPctBefore,
     { format: function (v) { return v == null ? "—" : fmt(v, 3).replace(/^0/, ""); },
-      level: 0.025, better: true });
-  h += '<p class="note">In the schedule rows the stronger bar marks the harder side. ' +
-    "In the strength rows it marks the better team. Faded bars are level.</p></section>";
+      level: COMPARE_LEVEL.winRate, better: true });
+  h += '<p class="note cmp-key"><span><b class="cmp-hard">Red</b> has it harder</span><span><b class="cmp-best">Black</b> is the stronger team</span>' +
+    "<span>No mark: about the same</span></p></section>";
 
   if (WIN_LIVE) h += '<section class="card win-card">' + winCardHtml(g, o) + "</section>";
 
@@ -3899,8 +4044,8 @@ function renderGame(el) {
       routes.push({ from: [+row.prevLat, +row.prevLon],
         to: [+row.venue_lat, +row.venue_lon], cls: cls });
   }
-  tripRoute(o, "map-route-red");
-  tripRoute(g, "map-route-blue");
+  tripRoute(o, "map-route-theirs");
+  tripRoute(g, "map-route-mine");
   var labels = [{ lat: g.venue_lat != null ? +g.venue_lat : null,
     lon: g.venue_lon != null ? +g.venue_lon : null,
     text: cleanPlace(g.venue_city) }];
@@ -4020,7 +4165,7 @@ function playerChartSvg(mine, measure) {
   var bandTop = Y(Math.min(max, mean + 0.5 * sd)), bandBot = Y(Math.max(0, mean - 0.5 * sd));
   h += '<rect x="' + padL + '" y="' + bandTop.toFixed(1) + '" width="' +
     (W - padL - padR) + '" height="' + Math.max(1, bandBot - bandTop).toFixed(1) +
-    '" class="chart-band-blue"/>' +
+    '" class="chart-band"/>' +
     '<text x="' + (W - padR) + '" y="' + (bandTop - 5).toFixed(1) +
     '" text-anchor="end" class="svg-label">Usual range</text>';
   mine.forEach(function (l, i) {
@@ -4319,7 +4464,7 @@ function renderPlayers(el) {
             if (!l || l.load == null || !(+l.minutes > 0)) return "<td></td>";
             return '<td title="' + esc(p.player + " " + fmtDate(d) + " · load " +
               fmt(l.load) + " · " + fmt(l.minutes) + " min") +
-              '" style="background:rgba(36,90,122,' +
+              '" style="background:rgba(94,72,38,' +
               (0.08 + l.load / 115).toFixed(2) + ')"></td>';
           }).join("") + "</tr>";
       }).join("") + "</tbody></table></div>" +
@@ -4491,20 +4636,20 @@ function leagueScheduleHtml() {
     : state.whose === "own" ? "avg" : "stripAvg";
   var sortDir = state.leagueSort ? state.leagueSort.dir : -1;
   rowsData.sort(function (a, b) { return (a[sortKey] - b[sortKey]) * sortDir; });
-  function th(key, label) {
+  function th(key, label, short) {
     var active = sortKey === key;
     return '<th><button type="button" class="th-sort" data-league-sort="' + key +
-      '" aria-label="Sort by ' + esc(label) + '">' + esc(label) +
+      '" aria-label="Sort by ' + esc(label) + '">' + twoLabels(label, short) +
       (active ? (sortDir > 0 ? " ▲" : " ▼") : "") + "</button></th>";
   }
   var h = '<section class="card"><div class="block-head">' +
     segHtml("whose", [["own","Their own schedule"],["face","Teams they face"]], state.whose) +
     '<span class="note strip-key">Easier week <i class="strip-gradient"></i> harder week</span></div>';
-  h += '<div class="table-wrap"><table class="data league-table"><thead><tr><th>Rank</th><th>Team</th>' +
+  h += '<div class="table-wrap"><table class="data league-table"><thead><tr><th>' + twoLabels("Rank", "#") + '</th><th>Team</th>' +
     (state.whose === "face"
       ? th("stripAvg", "Opponents' density")
       : th("avg", "Density")) +
-    th("b2b","Back-to-backs") + th("three","3 in 4") +
+    th("b2b","Back-to-backs","B2B") + th("three","3 in 4") +
     "<th>Game " + state.rolling + "</th><th>" + state.rolling +
     '-game density through the season</th><th>Game 82</th></tr></thead><tbody>';
   h += rowsData.map(function (r, i) {
@@ -4570,11 +4715,11 @@ function leagueRestHtml() {
   }
   var h = '<section class="card"><div class="block-head">' +
     segHtml("rest-loc", [["All","All games"],["Home","Home"],["Away","Away"]], state.restLoc) +
-    "</div>" + '<div class="table-wrap"><table class="data"><thead><tr><th>Team</th>' +
+    "</div>" + '<div class="table-wrap"><table class="data rest-table"><thead><tr><th>Team</th>' +
     order.map(function (p) {
       return '<th><button type="button" class="th-sort" data-rest-sort="' + p +
         '" aria-label="Sort by ' + esc(PROFILE_LABEL[p]) + '">' +
-        esc(PROFILE_LABEL[p]) + (sortKey === p ? (sortDir > 0 ? " ▲" : " ▼") : "") +
+        twoLabels(PROFILE_LABEL[p], { "3IN4-B2B":"3 in 4 B2B", "3IN4":"3 in 4", "B2B":"B2B", "1":"1 day", "2":"2 days", "3+":"3+ days" }[p]) + (sortKey === p ? (sortDir > 0 ? " ▲" : " ▼") : "") +
         "</button></th>";
     }).join("") + "</tr></thead><tbody>";
   h += rowsData.map(function (r) {
@@ -4587,7 +4732,8 @@ function leagueRestHtml() {
   }).join("");
   return h + "</tbody></table></div>" +
     '<p class="note">Each column is shaded on its own scale, so the darkest cell ' +
-    "is the most of that kind. Every column sorts.</p></section>";
+    'is the most of that kind. Every column sorts.<span class="short-only"> B2B is a back-to-back, 3 in 4 is three games in four days, ' +
+    "and the days are rest days before a game.</span></p></section>";
 }
 /* League: who is the only tired team, and who is the only fresh one. */
 function leagueLuckHtml() {
@@ -4642,7 +4788,7 @@ function leagueTravelHtml() {
         (r.tri === chosen ? " active" : "") + '" data-travel-team="' + r.tri + '">' +
         "<span>" + (i + 1) + "</span><span>" + esc(shortName(r.tri)) + "</span>" +
         '<span class="travel-track"><i class="' +
-        (r.tri === chosen ? "bar-hard" : "bar-tan") + '" style="width:' +
+        (r.tri === chosen ? "bar-mine" : "bar-tan") + '" style="width:' +
         Math.round(100 * r.km / maxKm) + '%"></i></span><strong>' +
         fmtInt(r.km) + "</strong></button>";
     }).join("") + "</div>";
@@ -4656,7 +4802,7 @@ function leagueTravelHtml() {
       (neutral.length === 1 ? "" : "s") + " in " +
       neutral.map(function (r) { return venueLabel(r); }).join(", ") : "") + ".</p>" +
     mapSvg(data.routes.map(function (r) {
-      return { from: r.from, to: r.to, cls: "map-route-red" }; }),
+      return { from: r.from, to: r.to, cls: "map-route-mine" }; }),
       data.points,
       homeRow ? [{ lat: +homeRow.venue_lat, lon: +homeRow.venue_lon,
         text: cleanPlace(homeRow.venue_city) }] : [], 380,

@@ -13,7 +13,11 @@ season calendar heatmap, historical season compare, and a
 browser-local watchlist that flags upcoming back-to-backs and 2+ day
 rest deficits. Team, Next stretch lays out a chosen stretch of dates,
 and the win-probability model shows as the Game screen's Win chance
-card (next game and played games only) plus League, Model.
+card (next game and played games only) plus League, Model. Tired and
+Fresh tags mark the nights when only one team played the day before,
+League, Schedule luck adds those nights up for all 30 teams, and
+Players, Just back lists regulars playing again after a short injury
+absence.
 
 See [`web/README.md`](web/README.md) for how each screen and number
 works.
@@ -22,8 +26,9 @@ works.
 
 Four screens: Team (season and next stretch), Game (both teams side
 by side, difficulty, who is out, win chance for the next game),
-Players (availability and load, facts only) and League (density, rest,
-travel, player loads and the Model view). A Weights panel lets you
+Players (availability, Just back and load, facts only) and League
+(density, rest patterns, Schedule luck, travel, player loads and the
+Model view). A Weights panel lets you
 change what counts as a hard game; the density scores are simple
 weighted indexes, not predictions. They are there to spot the hard
 stretches, nothing more. The default weights follow nine seasons of

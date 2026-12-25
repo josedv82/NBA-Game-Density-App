@@ -696,7 +696,7 @@ function mapOldAddress(view, tab) {
 }
 /* Weight presets. Travel-heavy and Rest-heavy start from the default. */
 var PRESETS = [["Default","Balanced on nine seasons of results."],
-  ["Classic","The weights before 25 Dec 2026. Travel counts more, rest less."],
+  ["Classic","Travel counts more, rest less."],
   ["Travel-heavy","Travel and time-zone factors well above the default."],
   ["Rest-heavy","Back-to-backs and short rest well above the default."]];
 function presetNote(name) {
@@ -1706,7 +1706,7 @@ var GLOSSARY = [
   ["Play-in","Play-in games do not count in the 82-game totals, rankings, Elo or form, but rest, travel and density count them, so a team that came through the play-in does not look rested before its playoff opener."],
   ["Travel","Venue to venue distance into the game, not the actual flight routing. Trips east and west count games where the time zone shifted that way."],
   ["Altitude","Venue elevation in metres. Denver, at about 1,600 m, is the only regular venue above 1,500 m."],
-  ["Weights","How much each factor counts towards density. Presets are Default, Classic, Travel-heavy and Rest-heavy. The default follows nine seasons of results: a back-to-back counts most, a trip east more than a trip west, and distance alone very little. Classic is the set used before 25 December 2026; quick sliders move whole groups; fine-tune has all 25 settings. Changing weights rescales every game, so figures are not comparable across settings."]
+  ["Weights","How much each factor counts towards density. Presets are Default, Classic, Travel-heavy and Rest-heavy. The default follows nine seasons of results: a back-to-back counts most, a trip east more than a trip west, and distance alone very little. Classic counts travel more and rest less; quick sliders move whole groups; fine-tune has all 25 settings. Changing weights rescales every game, so figures are not comparable across settings."]
 ];
 function openGlossary(term) {
   openModal('<h2 class="modal-title">Glossary</h2>' +
@@ -1770,13 +1770,8 @@ function openDensityHelp() {
   var mark = function (v, label, below) {
     return '<span class="dscale-mark' + (below ? " below" : "") + (v > 80 ? " end" : v < 20 ? " start" : "") +
       '" style="left:' + v + '%"><b>' + v + "</b> " + label + "</span>"; };
-  /* Before and after, on this season's games. */
-  var classic = computeCached(state.games, CLASSIC_WEIGHTS, 7), cr = rawRange(classic.rows);
-  var was = exampleScores(CLASSIC_WEIGHTS, cr.mn, cr.mx),
-      is = exampleScores(DEFAULT_WEIGHTS, state.defaultRawMin, state.defaultRawMax);
-  var newMid = densitySpread(computeCached(state.games, DEFAULT_WEIGHTS, 7).rows).mid;
-  var row = function (label, a, b) {
-    return "<tr><th scope=row>" + label + "</th><td>" + a + "</td><td><strong>" + b + "</strong></td></tr>"; };
+  var usual = exampleScores(state.weights, state.currentRawMin, state.currentRawMax)
+    .sort(function (a, b) { return a.score - b.score; });
   openModal('<div class="help"><h2 class="modal-title">How density works</h2>' +
     '<p class="lead">Density says how tight the schedule is for one team in one game. ' +
     "0 is the easiest spot of the season, 100 the hardest. It counts rest, playing away and travel. " +
@@ -1796,6 +1791,10 @@ function openDensityHelp() {
     mark(spread.mid, "typical game") + mark(g.index, "this example", true) + "</div>" +
     "<p>Half of all games score between " + spread.low + " and " + spread.high + "." +
     (spread.oneIn ? " About one game in " + spread.oneIn + " reaches " + HOT + "; the season chart marks those with a red dot." : "") + "</p>" +
+    '<table class="help-table"><thead><tr><th scope=col>Usual situations</th><th scope=col>Density</th></tr></thead><tbody>' +
+    usual.map(function (x) {
+      return "<tr><th scope=row>" + esc(x.label) + "</th><td><strong>" + x.score + "</strong></td></tr>"; }).join("") +
+    "</tbody></table>" +
     "<h3>Where the default weights come from</h3>" +
     "<p>From results. We compared 9,754 regular-season games from 2018-19 to December 2026, allowing for home court and for how strong both teams were. " +
     "This is how many points on the scoreboard each situation cost, against a game after one rest day without a trip:</p>" +
@@ -1804,41 +1803,15 @@ function openDensityHelp() {
     "Red: the cost is clear. Grey: the line crosses zero, so it may be nothing.</p>" +
     "<p>So back-to-backs count most, a trip east counts more than a trip west, and distance counts little. " +
     "Travel keeps a small weight, because a hard trip can tire a team without changing the score of the game. " +
-    "Scored this way, density follows results better than the old weights did in each of the nine seasons.</p>" +
+    "In Weights you can change how much each part counts.</p>" +
     "<h3>What density cannot tell you</h3>" +
     "<ul><li>Who will win. That is Win chance, which does not use density.</li>" +
     "<li>How tired a player is, or his injury risk.</li>" +
     "<li>What happens on one night. These are averages over thousands of games.</li></ul>" +
-    "<h3>What changed on 25 December 2026</h3>" +
-    "<p>Until then travel counted for more and rest for less. The schedule did not change, only the scoring, so scores from before and after cannot be compared.</p>" +
-    '<table class="help-table change"><thead><tr><th scope=col>In the season shown</th><th scope=col>Before</th><th scope=col>Now</th></tr></thead><tbody>' +
-    row("Typical game", densitySpread(classic.rows).mid, newMid) +
-    row("Home, one rest day", was[0].score, is[0].score) +
-    row("Home, back-to-back and third in four", was[2].score, is[2].score) +
-    row("Away, one rest day, one zone west", was[6].score, is[6].score) + "</tbody></table>" +
-    "<p>To see the old numbers, open Weights and choose Classic.</p>" +
     '<div class="help-actions"><button type="button" class="btn" id="help-weights">Open Weights</button></div></div>',
     "How density works");
   $("modal").scrollTop = 0;
   $("help-weights").addEventListener("click", function () { closeModal(); openWeights(true); });
-}
-/* A line under the header after the change of 25 December 2026, until it
-   is closed or February starts. */
-function renderChangeNote() {
-  var el = $("change-note"), seen = false;
-  if (!el) return;
-  try { seen = localStorage.getItem("gd-note") === "weights-2"; } catch (e) {}
-  if (seen || todayIso() >= "2027-02-01") { el.innerHTML = ""; return; }
-  if (el.firstChild) return;
-  el.innerHTML = '<p>Density is scored in a new way since 25 December: rest counts more, travel less. ' +
-    '<button type="button" class="link-btn inline" data-more="density">See why</button></p>' +
-    '<button type="button" class="note-close" aria-label="Close this message">\u00d7</button>';
-  bindMoreItems(el);
-  var done = function () {
-    try { localStorage.setItem("gd-note", "weights-2"); } catch (e) {}
-    el.innerHTML = "";
-  };
-  el.querySelector(".note-close").addEventListener("click", done);
 }
 function openAbout() {
   openModal('<h2 class="modal-title">About this app</h2>' +
@@ -4910,7 +4883,6 @@ function renderScreen() {
   else if (state.view === "players") renderPlayers(el);
   else renderLeague(el);
   if (state.panel === "weights" && !keepWeightsPanel) renderWeightsPanel();
-  renderChangeNote();
   /* A link with ?help=density opens the explanation, once. */
   if (state.help) { state.help = false; openDensityHelp(); }
 }

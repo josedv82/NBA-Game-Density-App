@@ -18,7 +18,9 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   switch under the title swaps the screen for any 3 to 31 days: day by
   day, the same dates against the other 29 teams, pinch points, the route,
   and the same length before and after. A Next road trip button finds the
-  next trip by itself, and 14 days print on one A4 page.
+  next trip by itself, and 14 days print on one A4 page. Tired against
+  fresh lists the nights when only one of the two teams is on a
+  back-to-back, and the game tiles and day cards carry the same mark.
 - **Game** — who has the tougher night and why: both teams' density,
   travel, rest and strength side by side, the reasons for the difficulty
   score, a map of how each team got there, who is out, and the box score
@@ -31,10 +33,12 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   the model each way. Blue is the chosen team, red the opponent.
 - **Players** — who is available and who is carrying more than usual:
   players out on the newest official report, minutes and load game by
-  game, and the whole roster as a heatmap. Facts only, no risk score and
+  game, and the whole roster as a heatmap. Just back lists regulars who
+  are playing again after a short injury absence. Facts only, no risk score and
   no prediction about who will miss a game.
 - **League** — where a team stands against everyone else: schedule
-  density with a strip for every team, rest patterns, travel with a map,
+  density with a strip for every team, rest patterns, Schedule luck (who
+  is the only tired or the only fresh team, and how often), travel with a map,
   player loads across all 30 teams, and a Model view: how often the win
   chance is right, whether 65% really means 65%, what the model learns
   from, and a plain-terms card saying what type of model it is, what
@@ -102,6 +106,27 @@ not an injury risk.
 A typical game is about 38 and about one in fourteen reaches 80. "Against
 last season" scores both seasons on this season's scale. Links with custom
 weights made before that date still open with the numbers they had.
+
+**Tired and fresh.** A team is tired when it played the day before, and
+fresh when it did not. Only games with one tired and one fresh team
+count: about one in four. A tired team lost about 2.7 points on a
+back-to-back that was also a third game in four days, and 2.0 on any
+other (`EVIDENCE`). Schedule luck adds these up: plus for each night as
+the only fresh team, minus for each night as the only tired one. The
+Cup final and play-in games stay out. About 30 points over a season is
+one win, so it is small. The Tired and Fresh tags are buttons: they open
+the explanation, starting with the game they belong to, and how often
+the home team won in each case (`HOME_WINS`).
+
+**Just back.** A regular (15 minutes a game or more, at least five
+games) who was listed Out with an injury, missed one or more games, was
+back within seven days, was last seen before the absence in the last 28
+days, and played in one of his team's last two games. Illness, rest and
+injury management do not count. `tools/build-data.mjs` works it out for
+all teams and saves `data/back.json`, together with the players who
+changed teams (`movedTo`). In nine seasons, players like this got a new
+injury of more than a week in about 3 of every 100 games, others in
+1.5. That is a rate for the league, not a prediction for a player.
 
 **Difficulty.** A game's difficulty starts at 50 and adds or subtracts
 for rest, travel, altitude, home court, opponent strength and recent

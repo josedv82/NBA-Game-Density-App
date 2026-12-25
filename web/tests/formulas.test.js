@@ -353,7 +353,7 @@ test("game verdict: each branch", () => {
   assert.match(gameVerdict({ ...base, awayB2B:true, homeDensity:60, awayDensity:62 }),
     /^Minnesota is on the second night.*about even\.$/);
   assert.match(gameVerdict({ ...base, homeRest:3, awayRest:1 }),
-    /^Denver is fresher, with 3 rest days against 1\./);
+    /^Denver has more rest, 3 rest days against 1\./);
   assert.match(gameVerdict({ ...base, awayTravelKm:900 }),
     /^Minnesota has the long trip in, 900 km\./);
   assert.match(gameVerdict({ ...base, homeDensity:55, awayDensity:57 }),
@@ -361,13 +361,13 @@ test("game verdict: each branch", () => {
   assert.match(gameVerdict({ ...base, played:true, winner:"Denver", margin:19 }),
     /Denver won by 19\.$/);
 });
-test("players verdict: out count and regular above usual week", () => {
-  assert.equal(playersVerdict({ outCount:1, top:{ name:"Jamal Murray", acute:137, usual:90, ratio:1.52 } }),
-    "One player is out. Jamal Murray has played 137 minutes in his last seven days against a usual 90, the biggest jump among the regulars.");
-  assert.equal(playersVerdict({ outCount:0, top:null }),
-    "Nobody is out on the latest report. Nobody is far above his usual week.");
-  assert.match(playersVerdict({ outCount:3, top:{ name:"A", acute:100, usual:90, ratio:1.11 } }),
-    /^3 players are out\. Nobody is far above/);
+test("players verdict: out count and who is just back", () => {
+  assert.equal(playersVerdict({ outCount:1, back:["A", "B"] }), "One player is out. A and B are just back from short injuries.");
+  assert.equal(playersVerdict({ outCount:0, back:[] }),
+    "Nobody is out on the latest report. No regular is just back from a short injury.");
+  assert.equal(playersVerdict({ outCount:3, back:["A"] }), "3 players are out. A is just back from a short injury.");
+  assert.equal(playersVerdict({ outCount:3, back:["A","B","C","D"] }), "3 players are out. 4 regulars are just back from short injuries.");
+  assert.equal(playersVerdict({ outCount:2, back:null }), "2 players are out.");
 });
 test("league verdict: conference split and gap", () => {
   assert.match(leagueVerdict({ top10West:8, gap:6.8 }),

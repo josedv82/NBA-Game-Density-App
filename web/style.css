@@ -327,6 +327,77 @@ table.heat td{min-width:14px;height:20px;border-radius:3px;background:#f7f1e5}
 .heat-key{display:inline-block;width:64px;height:10px;border-radius:3px;vertical-align:middle;
   background:linear-gradient(90deg,rgba(36,90,122,.08),rgba(36,90,122,.95))}
 
+/* tired and fresh */
+.tf-pill{display:inline-block;font-size:12px;font-weight:700;line-height:1.3;border-radius:6px;padding:2px 7px;white-space:nowrap;
+  border:1.5px solid var(--text)}
+.tf-tired{background:var(--text);color:#fffdf8}
+.tf-fresh{background:#fffdf8;color:var(--text)}
+.compare-team .tf-pill{margin-left:4px}
+.tiles{grid-template-columns:repeat(7,minmax(0,1fr))}
+/* tags are buttons: small to look at, easy to hit */
+button.tf-pill{position:relative;cursor:pointer;min-height:24px;padding:2px 8px;line-height:1.3}
+button.tf-pill::after{content:"";position:absolute;inset:-9px -5px}
+button.tf-tired:hover{background:#3d4541} button.tf-fresh:hover{background:var(--line)}
+.tf-line .tf-pill{margin:0 2px} .tf-line{line-height:2}
+.tf-cell{position:relative;display:grid;min-width:0}
+.tf-cell>.tile,.tf-cell>.day{padding-bottom:46px;width:100%}
+.tf-cell>.tf-pill{position:absolute;left:8px;bottom:12px;max-width:calc(100% - 12px)}
+.tf-chart .tf-this .tf-track{background:#ddcfb4}
+.tf-sides{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:14px}
+.tf-sides>*{min-width:0}
+.tf-figure{display:flex;gap:14px;align-items:center;margin:0 0 10px}
+.tf-figure>strong{font:600 44px/1 "Source Serif 4",Georgia,serif;min-width:52px}
+.tf-side-tired .tf-figure>strong{color:var(--red)}
+.tf-side-fresh .tf-figure>strong{color:var(--blue)}
+.tf-figure span{font-weight:600}
+.tf-figure small{display:block;font-weight:400;color:var(--quiet);font-size:14px}
+.tf-chips{display:flex;flex-wrap:wrap;gap:8px}
+.tf-chip{min-height:40px;padding:6px 12px;border-radius:9px;background:#f7f1e5;font-size:14px;text-align:left}
+.tf-chip:hover{background:var(--line)}
+.tf-terms{margin:0} .tf-terms div{display:grid;grid-template-columns:72px 1fr;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)}
+.tf-terms dt,.tf-terms dd{margin:0}
+/* the picture: five days for each team */
+.help .tf-game{font-weight:600;margin:0 0 10px}
+.tf-pic{background:#f7f1e5;border-radius:12px;padding:16px;display:grid;gap:16px}
+.help .tf-team p{margin:0 0 8px;display:flex;gap:8px;align-items:center}
+.tf-days{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.tf-days i{font-style:normal;border-radius:8px;border:1.5px dashed var(--tan);color:var(--quiet);min-height:58px;padding:6px 4px;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;line-height:1.25}
+.tf-days small{font-size:12px} .tf-days b{font-size:14px;font-weight:600}
+.tf-days .game{border-style:solid;border-color:transparent;background:#e4d8c3;color:var(--text)}
+.tf-days .before{border-color:var(--blue);color:var(--blue)}
+.tf-days .hit{background:var(--red);color:#fffdf8;border-color:var(--red)}
+.tf-days .now{background:var(--text);color:#fffdf8}
+.help .tf-said{font-family:"Source Serif 4",Georgia,serif;font-size:21px;font-weight:600;line-height:1.3;margin:16px 0 8px}
+/* the two graphs */
+.tf-chart>div{display:grid;grid-template-columns:minmax(0,190px) 1fr 44px;gap:12px;align-items:center;padding:8px;border-radius:8px}
+.tf-chart strong{text-align:right} .tf-chart .tf-this{background:#f3ead9;font-weight:600}
+.tf-range{position:relative;height:22px;background:linear-gradient(var(--tan),var(--tan)) center/100% 1px no-repeat}
+.tf-range i{position:absolute;top:6px;height:10px;border-radius:5px;background:var(--red);opacity:.35}
+.tf-range u{position:absolute;top:3px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--red)}
+.tf-chart .tf-axis{padding-top:0;padding-bottom:0;color:var(--quiet);font-size:12px}
+.tf-axis span:last-child{display:flex;justify-content:space-between} .tf-axis em{font-style:normal;width:10px;text-align:center;margin:0 -5px}
+.tf-track{position:relative;height:16px;background:var(--line);border-radius:3px;overflow:hidden}
+.tf-track i{display:block;height:100%;background:var(--blue)}
+.tf-track::after{content:"";position:absolute;left:50%;top:0;height:100%;border-left:2px solid #fffdf8}
+
+/* just back, and players who left */
+.st-past{background:var(--line);color:var(--quiet)}
+.st-back{background:var(--blue)}
+.heat-gone{opacity:.6} table.heat th small{font-weight:400;color:var(--quiet);margin-left:6px}
+.player-gone{font-weight:600}
+
+/* league, schedule luck */
+.luck-terms{margin:0 0 14px}
+.luck-key{display:inline-block;width:14px;height:14px;border-radius:3px;margin:0 5px 0 10px;vertical-align:-2px}
+.luck-tired{background:var(--red)} .luck-fresh{background:var(--blue)}
+.luck-points{display:grid;grid-template-columns:minmax(90px,1fr) 34px;gap:10px;align-items:center}
+.luck-points strong{text-align:right}
+.luck-track{position:relative;height:14px;background:linear-gradient(var(--tan),var(--tan)) center/1px 100% no-repeat}
+.luck-track i{position:absolute;top:0;height:100%;border-radius:2px}
+.luck-table .luck-season{width:46%}
+.luck-table td:nth-child(2),.luck-table td:nth-child(3){text-align:center}
+
 /* league */
 .league-tools{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:20px}
 .league-select{display:none}
@@ -769,4 +840,22 @@ table.data.schedule-table th:nth-child(2){width:118px}
   .stops li{padding:4px 0} .stretch-two .map{height:150px;margin-top:8px}
   .arounds{grid-template-columns:repeat(3,minmax(0,1fr));margin-top:8px}
   .around{padding:9px 12px;gap:0} .around strong{font-size:19px} .note{font-size:12px}
+}
+@media (max-width:699px){
+  .tf-sides{grid-template-columns:1fr;gap:20px}
+  .tf-chip{min-height:44px}
+  .tf-cell>.tile{padding-bottom:12px;padding-right:104px} .tf-cell>.day{padding-bottom:12px}
+  .tf-cell>.tf-pill{left:auto;right:10px;bottom:10px;min-height:28px}
+  .tf-line .tf-pill,.compare-team .tf-pill{min-height:28px}
+  .luck-table .luck-season,.luck-tools .strip-key{display:none}
+  .luck-table{min-width:0;width:100%;table-layout:fixed}
+  .luck-table th{white-space:normal} .luck-table th:first-child{width:32%} .luck-table th:nth-child(4){width:36%}
+  .luck-table .th-sort{white-space:normal;padding-left:0;padding-right:0}
+  .luck-tools .seg{width:100%;flex-wrap:nowrap} .luck-tools .seg button{flex:1;padding:6px 4px;font-size:14px}
+  .compare-team .tf-pill{margin:3px 0 0;display:table} .compare-away .tf-pill{margin-left:auto}
+  .luck-table td,.luck-table th{padding:8px 6px}
+  .luck-table .badge-sm{display:none}
+  .luck-points{grid-template-columns:minmax(64px,1fr) 28px;gap:6px}
+  .tf-pic{padding:12px 10px} .tf-days{gap:4px} .tf-days i{min-height:54px;padding:4px 2px} .tf-days b{font-size:13px} .tf-days small{font-size:11px}
+  .tf-chart>div{grid-template-columns:minmax(0,1fr) 44px;gap:4px 8px} .tf-chart>div>span:first-child{grid-column:1/-1} .tf-axis>span:first-child{display:none}
 }

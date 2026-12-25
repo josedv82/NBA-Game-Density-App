@@ -26,7 +26,8 @@ Players (availability and load, facts only) and League (density, rest,
 travel, player loads and the Model view). A Weights panel lets you
 change what counts as a hard game; the density scores are simple
 weighted indexes, not predictions. They are there to spot the hard
-stretches, nothing more.
+stretches, nothing more. The default weights follow nine seasons of
+results; the original ones are kept as Classic.
 
 ## Data
 
@@ -35,7 +36,8 @@ Schedule, rest, scores, player game logs and injury listings come from
 [airball_api](https://github.com/josedv82/airball_api), the same source
 the rest of the suite uses. Win chance comes from the model repo's
 published JSON files, updated three times a day in season. This app
-does not rebuild schedule logic itself.
+does not rebuild schedule logic itself. It opens from files that a
+scheduled job saves next to it; see `web/README.md`.
 
 Rest is whole calendar days off before the game. A back-to-back is 0.
 The season opener has no previous game, so its rest is missing rather

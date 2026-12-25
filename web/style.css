@@ -434,10 +434,11 @@ body.panel-open{overflow:hidden}
   body{padding-bottom:calc(60px + env(safe-area-inset-bottom))}
   #content{padding:18px 16px 32px}
   .topbar-inner{padding:8px 16px;gap:10px}
-  .tabs,#season-filter,#watching-btn{display:none}
-  .header-controls{margin-left:auto}
-  .header-controls select{max-width:150px}
-  #team-filter{display:none!important}
+  .tabs,#season-filter,#watching-btn,#weights-btn{display:none}
+  #more-btn.weights-custom{border-color:var(--red);border-width:2px}
+  .header-controls{margin-left:0;flex:1;min-width:0;flex-wrap:nowrap;justify-content:flex-end}
+  .header-controls select{max-width:none;flex:1;min-width:0;text-overflow:ellipsis}
+  .brand{white-space:normal;width:68px;flex:none;font-size:15px;line-height:1.1}
   .more-phone{display:block}
   .more-phone label{display:block;color:var(--quiet);font-size:13px;margin-bottom:4px}
   .more-phone select{width:100%;margin-bottom:8px}
@@ -481,7 +482,6 @@ body.panel-open{overflow:hidden}
   .strip-head span:first-child,.strip-head span:last-child{display:none}
   .strip{min-width:92px}
   .compare-mid{font-size:13px;text-align:center}
-  .brand{font-size:17px}
   .head-btn{padding:8px 9px}
   .league-table td,.league-table th{padding:8px 6px}
   .league-team .badge-sm{display:none}

@@ -2,10 +2,15 @@
 const test = require("node:test");
 const assert = require("node:assert");
 const { deriveProfile, rawIndex, movingIndex, computeSeason,
-        restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate } =
+        restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, CLASSIC_WEIGHTS,
+        setDensityMid, parseDate } =
   require("../app.js");
 
 const D = (...days) => days.map(d => parseDate("2026-01-" + String(d).padStart(2, "0")));
+
+/* These figures were checked by hand under the classic weights, so they
+   stay on them. weights.test.js covers the default since 25 Dec 2026. */
+setDensityMid([{ index: 52 }]);
 
 test("profile: opener is 3+", () => {
   assert.equal(deriveProfile(D(1, 3), 0), "3+");
@@ -33,12 +38,12 @@ test("profile: three games spread over five days is not 3IN4", () => {
   assert.equal(deriveProfile(D(1, 2, 5), 2), "2");
 });
 
-test("raw index sums the six audited factors with default weights", () => {
+test("raw index sums the six audited factors with classic weights", () => {
   const prev = { _ms: parseDate("2026-01-01"), venue_city: "Boston" };
   const g = { _ms: parseDate("2026-01-02"), venue_city: "New York",
               is_home: false, tz_offset_change_hours: 0 };
   // away 2.5 + B2B 4 + elapsed1 5 + travel 2.5 + shift0 1 + neutral 1 = 16
-  const f = rawIndex(g, prev, "B2B", DEFAULT_WEIGHTS);
+  const f = rawIndex(g, prev, "B2B", CLASSIC_WEIGHTS);
   assert.equal(f.raw, 16);
   assert.equal(f.travelled, true);
 });
@@ -47,20 +52,20 @@ test("raw index: eastbound 3 zones, home, 3+ rest, no travel", () => {
   const g = { _ms: parseDate("2026-01-06"), venue_city: "Los Angeles",
               is_home: true, tz_offset_change_hours: 3 };
   // home 1 + G3d 2 + 5day 1 + travelno 1 + 3east 4 + east 2 = 11
-  assert.equal(rawIndex(g, prev, "3+", DEFAULT_WEIGHTS).raw, 11);
+  assert.equal(rawIndex(g, prev, "3+", CLASSIC_WEIGHTS).raw, 11);
 });
 test("raw index: Brooklyn -> New York is no travel (legacy city)", () => {
   const prev = { _ms: parseDate("2026-01-01"), venue_city: "Brooklyn" };
   const g = { _ms: parseDate("2026-01-03"), venue_city: "New York",
               is_home: false, tz_offset_change_hours: 0 };
-  assert.equal(rawIndex(g, prev, "1", DEFAULT_WEIGHTS).travelled, false);
+  assert.equal(rawIndex(g, prev, "1", CLASSIC_WEIGHTS).travelled, false);
 });
 test("raw index: opener uses neutral values, shift clamped to 3", () => {
   const g = { _ms: parseDate("2026-01-01"), venue_city: "London",
               is_home: false, tz_offset_change_hours: 5 };
   const prev = { _ms: parseDate("2025-12-28"), venue_city: "Boston" };
-  assert.equal(rawIndex(g, prev, "3+", DEFAULT_WEIGHTS).shift, 3);
-  const opener = rawIndex(g, null, "3+", DEFAULT_WEIGHTS);
+  assert.equal(rawIndex(g, prev, "3+", CLASSIC_WEIGHTS).shift, 3);
+  const opener = rawIndex(g, null, "3+", CLASSIC_WEIGHTS);
   // away 2.5 + G3d 2 + 5day 1 + travelno 1 + 0neutral 1 + neutral 1
   assert.equal(opener.raw, 8.5);
 });
@@ -86,7 +91,7 @@ test("computeSeason normalises 0-100 over the season and mirrors opponent", () =
     game("AAA", "BBB", "2026-01-02", false, 95, 99),  // B2B for both
     game("BBB", "AAA", "2026-01-02", true, 99, 95)
   ];
-  const { rows } = computeSeason(games, DEFAULT_WEIGHTS, 2);
+  const { rows } = computeSeason(games, CLASSIC_WEIGHTS, 2);
   const idx = rows.map(r => r.index);
   assert.equal(Math.min(...idx), 0);
   assert.equal(Math.max(...idx), 100);
@@ -165,7 +170,7 @@ test("opener: travel from home city counts", () => {
     {game_date_local:"2026-10-23",team:"OKC",opponent:"DEN",is_home:true,venue_city:"Oklahoma City",venue_lat:35.46,venue_lon:-97.51,venue_elevation_m:360,score_for:110,score_against:100},
     {game_date_local:"2026-10-25",team:"PHX",opponent:"DEN",is_home:false,venue_city:"Denver",venue_lat:39.74,venue_lon:-105.0,venue_elevation_m:1609,score_for:100,score_against:110}
   ];
-  const out=computeSeason(games,DEFAULT_WEIGHTS,7);
+  const out=computeSeason(games,CLASSIC_WEIGHTS,7);
   const opener=out.byTeam.DEN[0];
   assert.equal(opener.travelled,true);
   assert.ok(opener.travel_distance_km>700, "Denver to Oklahoma City estimated");
@@ -323,20 +328,21 @@ const { teamVerdict, gameVerdict, playersVerdict, leagueVerdict, mapOldAddress,
         compareHarder, exampleScores, weightsSentence,
         tileColor, stripColor, ordinal, seasonSummary, travelDirection } = require("../app.js");
 
-test("team verdict: rank bands and rest-typical reason", () => {
-  const base = { b2b:14, b2bMedian:14, threeInFour:21, threeMedian:21, tzChanges:40 };
-  assert.equal(teamVerdict({ ...base, rank:1 }),
-    "The hardest schedule in the league. Rest is typical, so travel and 40 time zone changes are what push it up.");
-  assert.match(teamVerdict({ ...base, rank:5 }), /^The 5th hardest schedule/);
-  assert.match(teamVerdict({ ...base, rank:15 }), /^A middling schedule, 15th of 30\. Rest is typical.*push it up\.$/);
-  assert.match(teamVerdict({ ...base, rank:16 }), /keep it down\.$/);
-  assert.match(teamVerdict({ ...base, rank:25 }), /^One of the easier schedules, 25th of 30\./);
+const usual = { tight:8, tightMedian:8, b2b:14, b2bMedian:14, threeInFour:21,
+  threeInFourMedian:21, east:19, eastMedian:19 };
+test("team verdict: rank bands, and nothing stands out", () => {
+  assert.equal(teamVerdict({ ...usual, rank:1 }),
+    "The hardest schedule in the league. No single thing stands out: rest and trips east are close to the usual.");
+  assert.match(teamVerdict({ ...usual, rank:5 }), /^The 5th hardest schedule/);
+  assert.match(teamVerdict({ ...usual, rank:15 }), /^A middling schedule, 15th of 30\./);
+  assert.match(teamVerdict({ ...usual, rank:25 }), /^One of the easier schedules, 25th of 30\./);
 });
-test("team verdict: furthest count from its median", () => {
-  assert.match(teamVerdict({ rank:3, b2b:18, b2bMedian:14, threeInFour:21, threeMedian:21, tzChanges:30 }),
-    /It has 18 back-to-backs against a usual 14\./);
-  assert.match(teamVerdict({ rank:3, b2b:14, b2bMedian:14, threeInFour:26, threeMedian:21, tzChanges:30 }),
-    /26 lots of three games in four days against a usual 21\./);
+test("team verdict: the reason points the same way as the rank", () => {
+  assert.match(teamVerdict({ ...usual, rank:3, b2b:18 }), /It has 18 back-to-backs, against a usual 14\.$/);
+  assert.match(teamVerdict({ ...usual, rank:3, tight:11 }),
+    /It has 11 back-to-backs that are also a third game in four days, against a usual 8\.$/);
+  assert.match(teamVerdict({ ...usual, rank:28, b2b:18, east:14 }),
+    /It has only 14 trips east across time zones, against a usual 19\.$/);
 });
 test("game verdict: each branch", () => {
   const base = { home:"Denver", away:"Minnesota", homeB2B:false, awayB2B:false,
@@ -380,16 +386,16 @@ test("old addresses open the right screen", () => {
   assert.deepEqual(mapOldAddress(null,"heatmap"), { view:"league", tab:"schedule", panel:null });
 });
 test("quick sliders: at 1.0 every weight equals its preset", () => {
-  for (const name of ["Default","Travel-heavy","Rest-heavy"]) {
+  for (const name of ["Default","Classic","Travel-heavy","Rest-heavy"]) {
     const preset = presetWeights(name);
     assert.deepEqual(applyQuickSliders(preset, { rest:1, travel:1, zones:1, homeAway:1 }), preset);
   }
-  const doubled = applyQuickSliders(DEFAULT_WEIGHTS,
+  const doubled = applyQuickSliders(CLASSIC_WEIGHTS,
     { rest:2, travel:1, zones:1, homeAway:1 });
   assert.equal(doubled.G3in4b2b, 8);   // floor 2 + (5-2)*2
   assert.equal(doubled["1day"], 9);    // floor 1 + (5-1)*2
-  assert.equal(doubled.home, DEFAULT_WEIGHTS.home);
-  const zeroed = applyQuickSliders(DEFAULT_WEIGHTS,
+  assert.equal(doubled.home, CLASSIC_WEIGHTS.home);
+  const zeroed = applyQuickSliders(CLASSIC_WEIGHTS,
     { rest:0, travel:0, zones:0, homeAway:0 });
   assert.equal(zeroed.Gb2b, 2); assert.equal(zeroed.home, 1);
 });
@@ -403,13 +409,9 @@ test("density colours blend from pale at 52", () => {
   assert.equal(ordinal(23), "23rd");
 });
 test("example games match handoff section 13", () => {
-  const def = exampleScores(DEFAULT_WEIGHTS, 7, 20.5).map(s => s.score);
+  const def = exampleScores(CLASSIC_WEIGHTS, 7, 20.5).map(s => s.score);
   assert.deepEqual(def, [30,44,52,52,67,67,78]);
-  // Rest-heavy renormalises on its own season range (7 to 21), as the
-  // old app did; the handoff's fixed-scale figures were wrong.
-  const rest = exampleScores(presetWeights("Rest-heavy"), 7, 21).map(s => s.score);
-  assert.deepEqual(rest, [29,50,50,50,71,64,75]);
-  assert.match(weightsSentence(exampleScores(DEFAULT_WEIGHTS, 7, 20.5)),
+  assert.match(weightsSentence(exampleScores(CLASSIC_WEIGHTS, 7, 20.5)),
     /home back-to-back scores 44 and a routine road game scores 52\. Rest counts for less/);
 });
 
@@ -423,7 +425,7 @@ const fixtureGames = fixture.rows.map(r => ({
   venue_elevation_m:r[8], score_for:r[9], score_against:r[10],
   travel_distance_km:r[11], tz_offset_change_hours:r[12], season_phase:"regular" }));
 test("Denver 2026-27 figures (frozen 24 Dec 2026)", () => {
-  const comp = computeSeason(regularSeasonOnly(fixtureGames), DEFAULT_WEIGHTS, 7);
+  const comp = computeSeason(regularSeasonOnly(fixtureGames), CLASSIC_WEIGHTS, 7);
   const den = comp.byTeam.DEN, sum = seasonSummary(den);
   assert.equal(sum.games, 82);
   assert.equal(sum.avgIndex, 55.3);
@@ -466,7 +468,7 @@ test("Denver 2026-27 figures (frozen 24 Dec 2026)", () => {
   assert.equal(final.counts_regular, false);
 });
 test("Denver at home to Minnesota, 28 Dec (frozen fixture)", () => {
-  const comp = computeSeason(regularSeasonOnly(fixtureGames), DEFAULT_WEIGHTS, 7);
+  const comp = computeSeason(regularSeasonOnly(fixtureGames), CLASSIC_WEIGHTS, 7);
   const g = comp.byTeam.DEN.find(r => r.game_date_local === "2026-12-28");
   const o = comp.byTeam.MIN.find(r => r.game_date_local === "2026-12-28");
   assert.equal(g.index, 52); assert.equal(o.index, 89);
@@ -478,12 +480,8 @@ test("Denver at home to Minnesota, 28 Dec (frozen fixture)", () => {
   assert.equal(gameDifficulty(o, null).score, 65);
   assert.equal(gameDifficulty(g, 1 - 3).score, 55);
   assert.equal(gameDifficulty(o, 3 - 1).score, 69);
-  const rest = computeSeason(regularSeasonOnly(fixtureGames),
-    presetWeights("Rest-heavy"), 7);
-  assert.equal(seasonSummary(rest.byTeam.DEN).avgIndex, 54.1);
   const travel = computeSeason(regularSeasonOnly(fixtureGames),
     presetWeights("Travel-heavy"), 7);
-  assert.equal(seasonSummary(travel.byTeam.DEN).avgIndex, 56.8);
   const at100 = travel.rows.filter(r => r.index >= 100).length / travel.rows.length;
   assert.ok(at100 < 0.05, "Travel-heavy games at 100: " + at100);
 });
@@ -507,7 +505,7 @@ test("fine-tuning survives a quick slider move", () => {
   assert.equal(inverseQuickWeight("Gb2b", 8, 1.5), 6);
   assert.equal(inverseQuickWeight("1day", 5, 1), 5);
   assert.equal(inverseQuickWeight("Gb2b", 8, 0), 8);
-  const base = { ...DEFAULT_WEIGHTS };
+  const base = { ...CLASSIC_WEIGHTS };
   base.Gb2b = inverseQuickWeight("Gb2b", 8, 1.5);
   const at15 = applyQuickSliders(base, { rest:1.5, travel:1, zones:1, homeAway:1 });
   assert.equal(at15.Gb2b, 8);

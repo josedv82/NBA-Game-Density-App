@@ -26,8 +26,17 @@ var PROFILES = ["3IN4-B2B","3IN4","B2B","1","2","3+"];
 var PROFILE_LABEL = {"3IN4-B2B":"3 in 4, back-to-back","3IN4":"3 in 4","B2B":"Back-to-back",
   "1":"1 rest day","2":"2 rest days","3+":"3+ rest days"};
 
-/* Right-controlbar weights: defaults exactly as audited (AUDIT §3). */
+/* Default weights since 25 Dec 2026: the classic set, moved as far as
+   nine seasons of results support (see README, "Where the weights come
+   from"). Back-to-backs count most, a trip counts less than before. */
 var DEFAULT_WEIGHTS = {
+  home:1, away:2.5, travelyes:1.5, travelno:1, east:1.5, west:1, neutral:1,
+  "0neutral":1, "1east":2, "2east":2.5, "3east":3, "1west":1.5, "2west":2, "3west":2.5,
+  "1day":5, "2day":3, "3day":2.5, "4day":2, "5day":1.5,
+  G3in4b2b:5.5, G3in4:3.5, Gb2b:4, G1d:3, G2d:2.5, G3d:2.5
+};
+/* The weights the app shipped with until then (AUDIT §3). */
+var CLASSIC_WEIGHTS = {
   home:1, away:2.5, travelyes:2.5, travelno:1, east:2, west:3, neutral:1,
   "0neutral":1, "1east":2, "2east":3, "3east":4, "1west":2.5, "2west":3.5, "3west":4.5,
   "1day":5, "2day":3.5, "3day":2, "4day":1.5, "5day":1,
@@ -126,8 +135,9 @@ function movingIndex(values, n) {
 
 /* Annotate every team-game row of a season: profile, Index (0-100,
    min-max normalised over all team-games in the season, rounded to
-   2dp then ×100 as audited), MovIndex, and opponent mirrors. */
-function computeSeason(games, weights, rolling) {
+   2dp then ×100 as audited), MovIndex, and opponent mirrors. `scale`
+   {mn, mx} borrows another season's range, to compare two seasons. */
+function computeSeason(games, weights, rolling, scale) {
   var rows = games.map(function (g) {
     var r = Object.assign({}, g);
     r._ms = parseDate(g.game_date_local);
@@ -166,8 +176,8 @@ function computeSeason(games, weights, rolling) {
      weights. A fixed default-weight scale pushed a third of games to
      100 under Travel-heavy; renormalising keeps about 2% there and
      gives Denver 54.1 under Rest-heavy. */
-  var mn = Math.min.apply(null, raws);
-  var mx = Math.max.apply(null, raws);
+  var mn = scale ? scale.mn : Math.min.apply(null, raws);
+  var mx = scale ? scale.mx : Math.max.apply(null, raws);
   rows.forEach(function (r) {
     r.index = mx > mn ? Math.round(((r.rawIndex - mn) / (mx - mn)) * 100) / 100 * 100 : 0;
     r.index = Math.max(0, Math.min(100, Math.round(r.index)));
@@ -250,6 +260,8 @@ function seasonSummary(rows) {
   return {games:regular.length,
     avgIndex: idx.length?Math.round(10*idx.reduce(function(a,b){return a+b;},0)/idx.length)/10:null,
     b2b:n(function(r){return r.profile==="B2B"||r.profile==="3IN4-B2B";}),
+    tight:n(function(r){return r.profile==="3IN4-B2B";}),
+    east:n(function(r){return r.shift>0;}),
     threeInFour:n(function(r){return r.profile==="3IN4"||r.profile==="3IN4-B2B";}),
     restDeficit2:n(function(r){return r.restDays!=null&&r.oppRestDays!=null&&(r.restDays-r.oppRestDays)<=-2;}),
     travelKm:Math.round(rows.reduce(function(a,r){return a+(+r.travel_distance_km||0);},0)),
@@ -560,12 +572,20 @@ function ordinal(n) {
   var s = ["th","st","nd","rd"], v = n % 100;
   return n + (s[(v - 20) % 10] || s[v] || s[0]);
 }
-/* Density colour: blend from pale rgb(240,232,216) at 52 (league
-   median) to an end colour; amount = distance from 52 / reach, max 1. */
+/* The middle of the colour scale is the season's median game under the
+   weights in use: 38 with the default, 52 with Classic. */
+var densityMid = 38, HOT = 80, DENSE = 60;
+function setDensityMid(rows) {
+  var v = rows.map(function (r) { return r.index; }).sort(function (a, b) { return a - b; });
+  if (v.length) densityMid = v[Math.floor((v.length - 1) / 2)];
+  return densityMid;
+}
+/* Density colour: blend from pale rgb(240,232,216) at the median to an
+   end colour; amount = distance from the median / reach, max 1. */
 function densityBlend(v, reach, easier, harder) {
   if (v == null || !isFinite(+v)) return "rgb(240,232,216)";
-  var pale = [240,232,216], end = +v < 52 ? easier : harder;
-  var t = Math.min(1, Math.abs(+v - 52) / reach);
+  var pale = [240,232,216], end = +v < densityMid ? easier : harder;
+  var t = Math.min(1, Math.abs(+v - densityMid) / reach);
   var c = pale.map(function (p, i) { return Math.round(p + (end[i] - p) * t); });
   return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")";
 }
@@ -582,16 +602,20 @@ function teamVerdict(x) {
   else if (x.rank <= 10) head = "The " + ordinal(x.rank) + " hardest schedule in the league.";
   else if (x.rank <= 20) head = "A middling schedule, " + ordinal(x.rank) + " of 30.";
   else head = "One of the easier schedules, " + ordinal(x.rank) + " of 30.";
-  var b2bOff = Math.abs(x.b2b - x.b2bMedian), threeOff = Math.abs(x.threeInFour - x.threeMedian);
-  if (b2bOff <= 1 && threeOff <= 1) {
-    return head + " Rest is typical, so travel and " + x.tzChanges +
-      " time zone changes are what " + (x.rank >= 16 ? "keep it down." : "push it up.");
-  }
-  if (b2bOff >= threeOff)
-    return head + " It has " + x.b2b + " back-to-backs against a usual " +
-      Math.round(x.b2bMedian) + ".";
-  return head + " It has " + x.threeInFour + " lots of three games in four days against a usual " +
-    Math.round(x.threeMedian) + ".";
+  /* The reason is the count that moves density most in the direction of
+     the rank: at least two games from the usual, times the raw points
+     one such game adds under the default weights. */
+  var up = x.rank <= 15, best = null;
+  [["tight", 1.5, " back-to-backs that are also a third game in four days"],
+   ["b2b", 3, " back-to-backs"], ["threeInFour", 0.5, " games that are the third in four days"],
+   ["east", 2, " trips east across time zones"]].forEach(function (d) {
+    var gap = (x[d[0]] - x[d[0] + "Median"]) * (up ? 1 : -1), push = gap * d[1];
+    if (gap >= 2 && (!best || push > best.push)) best = { push: push, key: d[0], text: d[2] };
+  });
+  return best
+    ? head + " It has " + (up ? "" : "only ") + x[best.key] + best.text + ", against a usual " +
+      Math.round(x[best.key + "Median"]) + "."
+    : head + " No single thing stands out: rest and trips east are close to the usual.";
 }
 function gameVerdict(x) {
   /* x: {home, away, homeB2B, awayB2B, homeRest, awayRest,
@@ -669,14 +693,23 @@ function mapOldAddress(view, tab) {
   if (tab && byTab[tab]) return { view:byTab[tab][0], tab:byTab[tab][1], panel:null };
   return { view:"team", tab:"trend", panel:null };
 }
-/* Weight presets, exactly as the old app shipped them. */
+/* Weight presets. Travel-heavy and Rest-heavy start from the default. */
+var PRESETS = [["Default","Balanced on nine seasons of results."],
+  ["Classic","The weights before 25 Dec 2026. Travel counts more, rest less."],
+  ["Travel-heavy","Travel and time-zone factors well above the default."],
+  ["Rest-heavy","Back-to-backs and short rest well above the default."]];
+function presetNote(name) {
+  for (var i = 0; i < PRESETS.length; i++) if (PRESETS[i][0] === name) return PRESETS[i][1];
+  return "Your own mix.";
+}
 function presetWeights(name) {
+  if (name === "Classic") return Object.assign({}, CLASSIC_WEIGHTS);
   var w = Object.assign({}, DEFAULT_WEIGHTS);
   if (name === "Travel-heavy")
     ["travelyes","east","west","1east","2east","3east","1west","2west","3west"]
       .forEach(function (k) { w[k] = 5; });
   if (name === "Rest-heavy")
-    ["G3in4b2b","G3in4","Gb2b","1day"].forEach(function (k) { w[k] = 5; });
+    { w.G3in4b2b = 8; w.G3in4 = 5; w.Gb2b = 7; w["1day"] = 8; }
   return w;
 }
 var QUICK_GROUPS = {
@@ -976,7 +1009,7 @@ function forceRows(factors, p) {
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
-    restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, parseDate, watchFlags,
+    restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, CLASSIC_WEIGHTS, setDensityMid, parseDate, watchFlags,
     seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp,
     annotateEloForm, gameDifficulty, injuryWindow, regularSeasonOnly,
     nextGame, defaultGameDate, splitAvailability, availabilityAnchor,
@@ -1104,12 +1137,19 @@ var watchlist = [];
 try { watchlist = JSON.parse(localStorage.getItem("gd-watchlist") || "[]"); } catch (e) {}
 function saveWatch() { try { localStorage.setItem("gd-watchlist", JSON.stringify(watchlist)); } catch (e) {} }
 
+/* The team chosen last, kept in this browser. A link with a team wins. */
+function savedTeam() {
+  try { var t = localStorage.getItem("gd-team"); return TEAM_NAME[t] ? t : null; } catch (e) { return null; }
+}
+function saveTeam(tri) { try { localStorage.setItem("gd-team", tri); } catch (e) {} }
+
 /* ----- addresses (section 4): every choice in the URL ----- */
 function readAddress() {
   var q = new URLSearchParams(location.search);
   if (q.get("season")) state.season = +q.get("season") || state.season;
   if (q.get("team") && TEAM_NAME[q.get("team").toUpperCase()])
     state.team = q.get("team").toUpperCase();
+  else state.team = savedTeam() || state.team;
   var mapped = mapOldAddress(q.get("view"), q.get("tab"));
   state.view = mapped.view;
   /* Stretch. Old stretch links (?team=&from=&days=) have no
@@ -1133,7 +1173,10 @@ function readAddress() {
   state.weights = Object.assign({}, DEFAULT_WEIGHTS);
   state.rolling = 7; state.preset = "Default";
   state.quick = { rest:1, travel:1, zones:1, homeAway:1 };
+  /* A link stores only what differs from the default. Links made before
+     25 Dec 2026 have no wv and differ from the classic weights. */
   if (q.get("w")) { try { var wObj = JSON.parse(q.get("w"));
+    if (q.get("wv") !== "2") state.weights = Object.assign({}, CLASSIC_WEIGHTS);
     Object.keys(wObj).forEach(function (k) {
       if (k in DEFAULT_WEIGHTS) state.weights[k] = +wObj[k]; });
   } catch (e) {} }
@@ -1144,11 +1187,10 @@ function readAddress() {
   state.quickBase = Object.assign({}, state.weights);
 }
 function presetNameFor(w) {
-  var names = ["Default","Travel-heavy","Rest-heavy"];
-  for (var i = 0; i < names.length; i++) {
-    var p = presetWeights(names[i]);
+  for (var i = 0; i < PRESETS.length; i++) {
+    var p = presetWeights(PRESETS[i][0]);
     if (Object.keys(DEFAULT_WEIGHTS).every(function (k) { return w[k] === p[k]; }))
-      return names[i];
+      return PRESETS[i][0];
   }
   return null;
 }
@@ -1182,7 +1224,7 @@ function syncURL(push) {
   var diff = {};
   Object.keys(DEFAULT_WEIGHTS).forEach(function (k) {
     if (state.weights[k] !== DEFAULT_WEIGHTS[k]) diff[k] = state.weights[k]; });
-  if (Object.keys(diff).length) p.set("w", JSON.stringify(diff));
+  if (Object.keys(diff).length) { p.set("w", JSON.stringify(diff)); p.set("wv", "2"); }
   if (state.rolling !== 7) p.set("rolling", state.rolling);
   if (state.panel) p.set("panel", state.panel);
   var url = location.pathname + "?" + p.toString();
@@ -1192,6 +1234,44 @@ function syncURL(push) {
 function seasonLabel(y) { return y + "-" + String((y + 1) % 100).padStart(2, "0"); }
 
 /* ----- data ----- */
+/* Files saved next to the app four times a day by
+   .github/workflows/publish.yml, in the same shape as the server's
+   answers. They open at once; the server may have to wake up first. */
+var DATA_BASE = "data/", dataMade = null;
+function loadSaved(file, url) {
+  return fetchJSON(DATA_BASE + file, 15000).catch(function () { return fetchJSON(url); });
+}
+function finishedGames(games) {
+  return (games || []).filter(function (g) { return g.score_for != null; }).length;
+}
+/* Saved files over 14 hours old mean a run was missed. Then ask the
+   server too, quietly, and redraw only if it knows more games. */
+function refreshIfOld(payload, season, url) {
+  dataMade = (payload && payload.made) || null;
+  renderMade();
+  if (season !== latestSeason || !dataMade || Date.now() - Date.parse(dataMade) < 14 * 3600000) return;
+  fetchJSON(url).then(function (p) {
+    var games = unwrap(p, "games");
+    if (season !== state.season || !games || finishedGames(games) <= finishedGames(state.rawGames)) return;
+    var y = window.scrollY;
+    applyGames(games); dataMade = (p.meta && p.meta.generated_at) || new Date().toISOString();
+    renderHeader(); renderScreen(); window.scrollTo(0, y);
+  }).catch(function () { /* the saved numbers stay */ });
+}
+function applyGames(games) {
+  state.rawGames = games;
+  state.games = regularSeasonOnly(games);
+  state.gamesVersion++;
+  state.logsByTeam = {}; state.logsLoading = {};
+  state.injuriesCache = {}; state.injuriesLoading = {};
+  state.prevSeason = null; state.prevLoading = null; state.prevLoadingKey = null;
+  /* prevGamesCache and injuryWindowCache are keyed by season and
+     survive: last season's schedule is downloaded once, not on
+     every weights-slider step. */
+  state.defaultRawMin = null; state.defaultRawMax = null;
+  computeCache = {}; summaryCache = {};
+  recompute();
+}
 function fetchJSON(url, timeoutMs) {
   var ctrl = ("AbortController" in window) ? new AbortController() : null;
   var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, timeoutMs || 180000) : null;
@@ -1240,6 +1320,7 @@ function recompute() {
   }
   state.computed = computeCached(state.games, state.weights, state.rolling);
   var current = rawRange(state.computed.rows);
+  setDensityMid(state.computed.rows);
   state.currentRawMin = current.mn; state.currentRawMax = current.mx;
   var mine = teamRows();
   if (!mine.some(function (r) { return r.game_date_local === state.date; }))
@@ -1280,27 +1361,18 @@ function loadSeason() {
   loadPredictions();
   renderScreen();
   var url = API_BASE + "/v1/schedule?season=" + season;
-  return fetchJSON(url).then(function (payload) {
+  return loadSaved("schedule-" + season + ".json", url).then(function (payload) {
     /* A slower earlier season must not land on top of a newer choice. */
     if (seq !== seasonSeq || season !== state.season) return;
     var games = unwrap(payload, "games");
     if (!games || !games.length)
       throw new Error("The API returned no games for season " + season +
         ". Nothing has been substituted.");
-    state.games = regularSeasonOnly(games);
-    state.gamesVersion++;
-    state.logsByTeam = {}; state.logsLoading = {};
-    state.injuriesCache = {}; state.injuriesLoading = {};
-    state.prevSeason = null; state.prevLoading = null; state.prevLoadingKey = null;
-    /* prevGamesCache and injuryWindowCache are keyed by season and
-       survive: last season's schedule is downloaded once, not on
-       every weights-slider step. */
-    state.defaultRawMin = null; state.defaultRawMax = null;
-    computeCache = {}; summaryCache = {};
-    recompute();
+    applyGames(games);
     state.loading = false;
     renderHeader(); renderScreen();
     if (state.panel === "weights") openWeights(false);
+    refreshIfOld(payload, season, url);
   }).catch(function (e) {
     if (seq !== seasonSeq || season !== state.season) return;
     state.loading = false; state.loadError = e.message;
@@ -1312,7 +1384,7 @@ function fetchPrevGames(season) {
     return Promise.resolve(state.prevGamesCache[season]);
   if (state.prevGamesLoading[season]) return state.prevGamesLoading[season];
   state.prevGamesLoading[season] =
-    fetchJSON(API_BASE + "/v1/schedule?season=" + season)
+    loadSaved("schedule-" + season + ".json", API_BASE + "/v1/schedule?season=" + season)
     .then(function (p) {
       var games = unwrap(p, "games");
       if (!games || !games.length) throw new Error("No previous-season games returned.");
@@ -1333,7 +1405,10 @@ function loadPrevSeason() {
      only recalculate. */
   var season = state.season - 1, weights = Object.assign({}, state.weights);
   var rolling = state.rolling;
-  var key = season + "|" + rolling + "|" +
+  /* Last season is scored on this season's scale. On its own scale, one
+     extreme game would shift every number and look like a real change. */
+  var scale = { mn: state.currentRawMin, mx: state.currentRawMax };
+  var key = season + "|" + rolling + "|" + scale.mn + "|" + scale.mx + "|" +
     Object.keys(DEFAULT_WEIGHTS).map(function (k) { return weights[k]; }).join(",");
   if (state.prevSeason && state.prevSeason.key === key)
     return Promise.resolve(state.prevSeason);
@@ -1341,7 +1416,7 @@ function loadPrevSeason() {
     return state.prevLoading;
   var promise = fetchPrevGames(season)
     .then(function (games) {
-      var comp = computeSeason(games, weights, rolling);
+      var comp = computeSeason(games, weights, rolling, scale);
       var result = { season: season, byTeam: comp.byTeam, key: key };
       if (state.prevLoadingKey === key) {
         state.prevSeason = result;
@@ -1400,7 +1475,8 @@ function loadLogs(tri) {
   if (state.logsByTeam[key]) return Promise.resolve(state.logsByTeam[key]);
   if (state.logsLoading[key]) return state.logsLoading[key];
   var url = API_BASE + "/v1/players/game-logs?season=" + season + "&team=" + tri;
-  state.logsLoading[key] = fetchJSON(url).then(function (payload) {
+  state.logsLoading[key] = (season === latestSeason
+    ? loadSaved("logs-" + tri + ".json", url) : fetchJSON(url)).then(function (payload) {
     var logs = unwrap(payload, "logs");
     if (!logs) throw new Error("Unexpected player-log response from " + url);
     var mine = filterLogsToSchedule(
@@ -1469,8 +1545,11 @@ function loadInjuries(tri, anchorDate) {
   var key = state.season + "|" + tri + "|" + win.from + "|" + win.to;
   if (state.injuriesCache[key]) return Promise.resolve(state.injuriesCache[key]);
   if (state.injuriesLoading[key]) return state.injuriesLoading[key];
-  state.injuriesLoading[key] = fetchJSON(API_BASE + "/v1/teams/" + tri +
-      "/players/road-trip?from=" + win.from + "&days=31")
+  var url = API_BASE + "/v1/teams/" + tri + "/players/road-trip?from=" + win.from + "&days=31";
+  /* The saved list covers the last 31 days, so it fits any window that
+     ends today. Windows in the past still come from the server. */
+  state.injuriesLoading[key] = (state.season === latestSeason && win.to === todayIso()
+    ? loadSaved("out-" + tri + ".json", url) : fetchJSON(url))
     .then(function (p) {
       var groups = groupInjuries(injuryEvents(p.data || p));
       var split = splitAvailability(groups, parseDate(win.to));
@@ -1531,6 +1610,15 @@ function injuryGroupHtml(g) {
         " · " + esc(h.reason) + "</li>"; }).join("") + "</ul></details></li>";
 }
 
+/* "Data from Fri 25 Dec, 07:00" in the footer, in the reader's own time */
+function renderMade() {
+  var el = $("data-made");
+  if (!el) return;
+  var d = dataMade ? new Date(dataMade) : null;
+  el.textContent = d && !isNaN(d) ? "Data from " + d.toLocaleString("en-GB",
+    { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) + "." : "";
+}
+
 /* ----- toast, modal, glossary ----- */
 var toastTimer = null;
 function toast(msg) {
@@ -1562,7 +1650,7 @@ function closeModal() {
   if (lastFocus && lastFocus.focus) lastFocus.focus();
 }
 var GLOSSARY = [
-  ["Density","Schedule hardness per game, 0 to 100. Higher is harder. Built from location, travel, time zones, rest and accumulated games, then rescaled across all team-games in the season."],
+  ["Density","Schedule hardness per game, 0 to 100. Higher is harder. Built from rest, back-to-backs, home or away, travel and time zones, then rescaled across all team-games in the season. A typical game is about 38, and about one game in fourteen reaches 80."],
   ["Seven-game density","The average density over the last seven games (or the window you choose, 1 to 31). Before a full window exists there is no line."],
   ["Back-to-back","A game the day after the previous game, with no rest day between. B2B where space is short."],
   ["3 in 4","The third game within a four-day span. A game can be both 3 in 4 and a back-to-back."],
@@ -1581,7 +1669,7 @@ var GLOSSARY = [
   ["Play-in","Play-in games do not count in the 82-game totals, rankings, Elo or form, but rest, travel and density count them, so a team that came through the play-in does not look rested before its playoff opener."],
   ["Travel","Venue to venue distance into the game, not the actual flight routing. Trips east and west count games where the time zone shifted that way."],
   ["Altitude","Venue elevation in metres. Denver, at about 1,600 m, is the only regular venue above 1,500 m."],
-  ["Weights","How much each factor counts towards density. Presets are Default, Travel-heavy and Rest-heavy; quick sliders move whole groups; fine-tune has all 25 settings. Changing weights rescales every game, so figures are not comparable across settings."]
+  ["Weights","How much each factor counts towards density. Presets are Default, Classic, Travel-heavy and Rest-heavy. The default follows nine seasons of results: a back-to-back counts most, a trip east more than a trip west, and distance alone very little. Classic is the set used before 25 December 2026; quick sliders move whole groups; fine-tune has all 25 settings. Changing weights rescales every game, so figures are not comparable across settings."]
 ];
 function openGlossary(term) {
   openModal('<h2 class="modal-title">Glossary</h2>' +
@@ -1645,6 +1733,7 @@ function renderHeader() {
     teamSel.value = state.team;
     teamSel.style.display = state.view === "league" ? "none" : "";
   }
+  renderMade();
   var seasonSel = $("season-filter");
   if (seasonSel) seasonSel.value = state.season;
   var wb = $("watching-btn");
@@ -1653,6 +1742,8 @@ function renderHeader() {
   if (weightsBtn) {
     weightsBtn.textContent = "Weights: " + weightsLabel();
     weightsBtn.classList.toggle("weights-custom", weightsCustom());
+    /* On a phone the button lives under More, which then gets the red edge. */
+    $("more-btn").classList.toggle("weights-custom", weightsCustom() && window.innerWidth < 700);
   }
 }
 function closeHeaderPanel() {
@@ -1731,24 +1822,17 @@ function openMore() {
   $("more-btn").setAttribute("aria-expanded", "true");
   $("watching-btn").setAttribute("aria-expanded", "false");
   p.innerHTML =
-    '<div class="more-phone"><label for="more-team">Team</label>' +
-    '<select id="more-team">' + TEAMS.map(function (t) {
-      return '<option value="' + t[0] + '"' +
-        (t[0] === state.team ? " selected" : "") + ">" + esc(t[1]) + "</option>";
-    }).join("") + "</select>" +
-    '<label for="more-season">Season</label>' +
+    '<div class="more-phone"><label for="more-season">Season</label>' +
     '<select id="more-season">' + seasonOptions() + "</select>" +
     '<button type="button" class="more-item" data-more="watching">Watching ' +
-    watchlist.length + "</button></div>" +
+    watchlist.length + "</button>" +
+    '<button type="button" class="more-item" data-more="weights">Weights: ' +
+    weightsLabel() + "</button></div>" +
     '<button type="button" class="more-item" data-more="glossary">Glossary</button>' +
     '<button type="button" class="more-item" data-more="about">About</button>' +
     '<a class="more-item" href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener">Code on GitHub</a>' +
     '<a class="more-item" href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a>';
   p.classList.remove("hidden");
-  var mt = $("more-team");
-  if (mt) mt.addEventListener("change", function () {
-    closeHeaderPanel(); changeTeam(mt.value);
-  });
   var ms = $("more-season");
   if (ms) ms.addEventListener("change", function () {
     closeHeaderPanel(); changeSeason(+ms.value);
@@ -1770,6 +1854,7 @@ function bindMoreItems(root) {
       if (kind === "glossary") openGlossary();
       else if (kind === "about") openAbout();
       else if (kind === "watching") openWatchingForce();
+      else if (kind === "weights") openWeights(true);
     });
   });
 }
@@ -1785,6 +1870,7 @@ function changeSeason(y) {
 }
 function changeTeam(tri) {
   state.team = tri; state.player = null; state.whyTeam = null; state.boxTeam = null;
+  saveTeam(tri);
   if (state.computed) {
     var rows = teamRows();
     if (!rows.some(function (r) { return r.game_date_local === state.date; }))
@@ -2433,7 +2519,7 @@ function trendSvg(rows, opts) {
     if (r.oppMovIndex > 0) vals.push(r.oppMovIndex);
     /* Hot dots sit at the game's own density, so the scale must
        reach them or they would draw above the plot. */
-    if (r.index >= 85) vals.push(r.index);
+    if (r.index >= HOT) vals.push(r.index);
   });
   if (!vals.length) return "";
   var lo = Math.max(0, Math.floor((Math.min.apply(null, vals) - 5) / 5) * 5);
@@ -2483,7 +2569,7 @@ function trendSvg(rows, opts) {
   h += '<polyline points="' + line(function (r) { return r.movIndex; }) +
     '" class="chart-team"/>';
   rows.forEach(function (r, i) {
-    var hot = r.index >= 85;
+    var hot = r.index >= HOT;
     /* Every game gets a tap target, including the first rolling-1
        games whose average does not exist yet (the missing 30 Oct).
        Hot games draw their red dot at their own density, not on the
@@ -2585,8 +2671,8 @@ function scheduleTableHtml(rows) {
     shown = shown.filter(function (r) { return r.score_for == null && r._ms >= parseDate(todayIso()); });
   else if (state.tableFilter === "Back-to-backs")
     shown = shown.filter(function (r) { return r.profile === "B2B" || r.profile === "3IN4-B2B"; });
-  else if (state.tableFilter === "74 and up")
-    shown = shown.filter(function (r) { return r.index >= 74; });
+  else if (state.tableFilter === DENSE + " and up")
+    shown = shown.filter(function (r) { return r.index >= DENSE; });
   if (state.tableSearch) {
     var q = state.tableSearch.toLowerCase();
     shown = shown.filter(function (r) {
@@ -2611,7 +2697,7 @@ function scheduleTableHtml(rows) {
     '<input type="search" id="table-search" placeholder="Search a team" value="' +
     esc(state.tableSearch) + '">' +
     segHtml("table-filter", [["All","All"],["Upcoming","Upcoming"],
-      ["Back-to-backs","Back-to-backs"],["74 and up","74 and up"]], state.tableFilter) +
+      ["Back-to-backs","Back-to-backs"],[DENSE + " and up",DENSE + " and up"]], state.tableFilter) +
     '<span class="muted">' + shown.filter(countsRegular).length + " games" +
     extraGamesLabel(shown) + "</span></div>";
   h += '<div class="table-wrap tall"><table class="data schedule-table"><thead><tr>' +
@@ -2792,20 +2878,20 @@ function renderTeam(el) {
   var sums = allSummaries(), mine = sums[state.team];
   var ranks = leagueRanks();
   var myRank = (ranks.filter(function (x) { return x.team === state.team; })[0] || {}).rank;
-  var td = travelDirection(rows);
-  var verdict = teamVerdict({ rank: myRank, b2b: mine.b2b,
-    b2bMedian: median(TEAMS.map(function (t) { return sums[t[0]].b2b; })),
-    threeInFour: mine.threeInFour,
-    threeMedian: median(TEAMS.map(function (t) { return sums[t[0]].threeInFour; })),
-    tzChanges: td.eastGames + td.westGames });
+  var counts = { rank: myRank };
+  ["tight","b2b","threeInFour","east"].forEach(function (k) {
+    counts[k] = mine[k];
+    counts[k + "Median"] = median(TEAMS.map(function (t) { return sums[t[0]][k]; }));
+  });
+  var verdict = teamVerdict(counts);
   var elo = Math.round(state.computed.elo[state.team] || 1500);
   var next = nextGame(rows, Date.now());
   var nextSeven = next ? rows.filter(function (r) { return r._ms >= next._ms; }).slice(0, 7) : [];
-  var densest = rows.filter(function (r) { return r.index >= 85; })
+  var densest = rows.filter(function (r) { return r.index >= HOT; })
     .sort(function (a, b) { return b.index - a.index; }).slice(0, 7);
   if (!densest.length)
     densest = rows.slice().sort(function (a, b) { return b.index - a.index; }).slice(0, 5);
-  var months = teamMonths(rows);
+  var months = teamMonths(rows), monthBase = Math.max(0, Math.round((densityMid - 12) / 5) * 5);
 
   var stretch = state.scope === "stretch";
   if (stretch) {
@@ -2882,7 +2968,9 @@ function renderTeam(el) {
   if (nextSeven.length) {
     var hardestNext = nextSeven.slice().sort(function (a, b) { return b.index - a.index; })[0];
     h += '<p class="note">' + esc(shortName(hardestNext.opponent)) + " on " +
-      fmtDate(hardestNext.game_date_local) + " is the densest night of the seven.</p>" +
+      fmtDate(hardestNext.game_date_local) + " is the densest night of the seven. " +
+      "Big number: density, how tight the schedule is. Difficulty adds the opponent, form and altitude; " +
+      "50 is an even game. " + infoBtn("Difficulty", "difficulty") + "</p>" +
       '<div class="tiles">' + nextSeven.map(function (r) {
         var b2b = r.profile === "B2B" || r.profile === "3IN4-B2B";
         return '<button type="button" class="tile' + (b2b ? " tile-b2b" : "") +
@@ -2920,13 +3008,13 @@ function renderTeam(el) {
     '" data-month=""><span>Season</span><span class="month-track"><i style="width:100%"></i></span>' +
     "<strong>" + fmt(mine.avgIndex) + "</strong></button>" +
     months.map(function (m) {
-      var w = Math.max(4, Math.min(100, (m.avg - 40) / 25 * 100));
+      var w = Math.max(4, Math.min(100, (m.avg - monthBase) / 25 * 100));
       return '<button type="button" class="month-row' +
         (state.month === m.key ? " active" : "") + '" data-month="' + m.key +
         '"><span>' + m.label + '</span><span class="month-track"><i style="width:' +
         w + '%"></i></span><strong>' + fmt(m.avg) + "</strong></button>";
     }).join("") +
-    '<p class="note">Average density. Bars start at 40.</p></div><div class="season-main">';
+    '<p class="note">Average density. Bars start at ' + monthBase + '.</p></div><div class="season-main">';
   if (state.tabTeam === "trend") {
     var peakRow = rows.slice().sort(function (a, b) { return b.movIndex - a.movIndex; })[0];
     h += '<div class="trend-tools"><p class="note">' +
@@ -2946,7 +3034,7 @@ function renderTeam(el) {
       '<p class="empty-state">Starts after game ' + state.rolling + ".</p>";
     h += '<p class="chart-key"><span><i class="key-team"></i>' + esc(shortName(state.team)) +
       '</span><span><i class="key-opp"></i>Opponent on the day</span>' +
-      '<span><i class="key-hot"></i>Single games at 85 and up</span></p>';
+      '<span><i class="key-hot"></i>Single games at ' + HOT + ' and up</span></p>';
   } else if (state.tabTeam === "calendar") {
     h += calendarHtml(rows);
   } else {
@@ -2957,9 +3045,9 @@ function renderTeam(el) {
   /* last row */
   h += '<div class="three-col">';
   h += '<section class="card"><h3>Densest nights</h3><p class="note">' +
-    (rows.some(function (r) { return r.index >= 85; })
-      ? "All games at 85 and up, densest first."
-      : "No game reaches 85, so these are the five densest.") + "</p>" +
+    (rows.some(function (r) { return r.index >= HOT; })
+      ? "All games at " + HOT + " and up, densest first."
+      : "No game reaches " + HOT + ", so these are the five densest.") + "</p>" +
     '<ul class="dense-list">' + densest.map(function (r) {
       return '<li><button type="button" data-open-game="' + r.game_date_local + '">' +
         "<span><strong>" + esc(fixtureLabel(r)) + "</strong><small>" +
@@ -4466,10 +4554,7 @@ function updateWeightsPanelInPlace() {
   });
   var note = $("preset-note");
   if (note) note.textContent =
-    preset === "Default" ? "Balanced, as the app ships."
-    : preset === "Travel-heavy" ? "Travel and time-zone factors at maximum."
-    : preset === "Rest-heavy" ? "Back-to-backs and short rest at maximum."
-    : "Your own mix.";
+    presetNote(preset);
   root.querySelectorAll("[data-weight]").forEach(function (input) {
     if (document.activeElement === input) return;
     var key = input.getAttribute("data-weight");
@@ -4523,16 +4608,14 @@ function renderWeightsPanel() {
     '<div class="block-head"><h3>Weights</h3>' +
     '<button type="button" class="btn btn-ghost" id="weights-close">Close</button></div>' +
     '<div class="seg preset-seg" role="group" aria-label="Presets">' +
-    ["Default","Travel-heavy","Rest-heavy"].map(function (p) {
+    PRESETS.map(function (x) {
+      var p = x[0];
       return '<button type="button" data-preset="' + p + '" class="' +
         (preset === p ? "active" : "") + '" aria-pressed="' + (preset === p) + '">' +
         p + "</button>";
     }).join("") + "</div>" +
     '<p class="note" id="preset-note">' +
-    (preset === "Default" ? "Balanced, as the app ships."
-      : preset === "Travel-heavy" ? "Travel and time-zone factors at maximum."
-      : preset === "Rest-heavy" ? "Back-to-backs and short rest at maximum."
-      : "Your own mix.") + "</p>" +
+    presetNote(preset) + "</p>" +
     QUICK_LABELS.map(function (q) {
       return '<div class="quick-row"><label for="quick-' + q[0] + '"><strong>' +
         q[1] + '</strong><span class="quick-val" id="quick-val-' + q[0] + '">' +
@@ -4636,7 +4719,7 @@ function closeWeights() {
   $("weights-root").innerHTML = "";
   document.body.classList.remove("panel-open");
   var btn = $("weights-btn");
-  if (btn) btn.focus();
+  if (btn) (btn.offsetParent ? btn : $("more-btn")).focus();
 }
 
 /* ----- screen router ----- */

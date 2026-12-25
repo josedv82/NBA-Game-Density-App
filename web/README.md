@@ -41,7 +41,7 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   it predicts and what goes into it.
 
 The **Weights** button opens a panel over any screen. It shows what a hard
-game looks like under the current weights, three presets (Default,
+game looks like under the current weights, four presets (Default, Classic,
 Travel-heavy, Rest-heavy), four quick sliders, the rolling-average length,
 and every one of the 25 settings if you want to fine-tune them. A
 **Glossary** explains the terms in plain words.
@@ -81,6 +81,23 @@ density is a plain rolling average of the last seven games (the length
 can be changed in the Weights panel); before a full window exists there
 is no line, rather than a line at zero.
 
+**Where the weights come from.** The default since 25 December 2026 starts
+from the original weights (kept as Classic) and moves them as far as nine
+seasons of results support: 9,754 regular-season games from 2018-19 to
+December 2026, allowing for home court and for how strong both teams were
+that season. A back-to-back that is also a third game in four days cost
+about 2.7 points, another back-to-back about 2, a trip one time zone east
+about 0.9. Distance alone and trips west showed no clear cost, so they keep
+a small weight only. Home or away was left as it was: most of it is home
+court, not schedule. The weights were then rounded to the slider's steps.
+Density explains results better than before in every one of the nine
+seasons. It is still a simple index of the schedule, not a prediction and
+not an injury risk.
+
+A typical game is about 38 and about one in fourteen reaches 80. "Against
+last season" scores both seasons on this season's scale. Links with custom
+weights made before that date still open with the numbers they had.
+
 **Difficulty.** A game's difficulty starts at 50 and adds or subtracts
 for rest, travel, altitude, home court, opponent strength and recent
 form. With who is out counted, each player out on the newest report moves
@@ -119,10 +136,25 @@ Schedule, player game logs and injury listings come from
 [airball_api](https://airball-api.onrender.com). Win chance comes from
 the model repo's published files (`win-chance-<season>.json` and
 `model-card.json`), updated three times a day in season; if that file
-fails to load, the rest of the page still works. The API can take a while
-to wake up after being idle, so the page shows a loading frame and then a
-note while it waits, and shows the error with a Try again button if a
-request fails. There is no built-in sample data.
+fails to load, the rest of the page still works.
+
+The app opens from files saved next to it in `web/data/`, not from the
+server, which sleeps when nobody uses it. `.github/workflows/publish.yml`
+runs `tools/build-data.mjs` four times a day in season and publishes the
+result with GitHub Pages (Settings, Pages, Source must be "GitHub
+Actions"). The files hold the server's own answers: five seasons of
+schedule, this season's player games and the last 31 days of injury lists.
+They are not stored in the repo. The server is still asked for anything
+that is not saved: older injury lists and past seasons' player games. If
+the saved schedule is over 14 hours old, the app also asks the server
+quietly and redraws when it knows more results. If a request fails, the
+error shows with a Try again button. There is no built-in sample data.
+
+For real numbers on your own computer, run this once from the repo root:
+
+```
+node tools/build-data.mjs
+```
 
 Team logos and player pictures come from the NBA's image servers, with
 letters in their place if an image does not load. A missing venue city
@@ -143,7 +175,8 @@ game picker groups, win chance showing for the next game only and the
 model-Elo arrow labels, the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
-2026 (`tests/fixture-2026-12-24.json`).
+2026 (`tests/fixture-2026-12-24.json`). Those figures use the Classic
+weights; `tests/weights.test.js` covers the default.
 
 ## The rest of the suite
 

@@ -12,7 +12,7 @@ const games = a.regularSeasonOnly(F.rows.map(r => ({ team: r[0], opponent: r[1],
   venue_lat: r[6], venue_lon: r[7], venue_elevation_m: r[8], score_for: r[9],
   score_against: r[10], travel_distance_km: r[11], tz_offset_change_hours: r[12],
   season_phase: "regular" })));
-const season = a.computeSeason(games, a.DEFAULT_WEIGHTS, 7);
+const season = a.computeSeason(games, a.CLASSIC_WEIGHTS, 7);
 const LAL = season.byTeam.LAL, day = a.parseDate;
 
 test("stretch: Lakers, 24 Dec, 14 days", () => {

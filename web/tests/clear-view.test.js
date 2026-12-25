@@ -23,7 +23,7 @@ test("reasons: the words name the right team", () => {
   assert.deepEqual(say("Rest advantage (days)", 0), ["Same rest", ""]);
   assert.deepEqual(say("Away rest (days)", 0), ["Denver\u2019s rest", "played the day before"]);
   assert.deepEqual(say("Away time-zone change (hrs)", -3), ["Denver changed time zone", "3 hours west"]);
-  assert.deepEqual(say("Home Elo (model)", null), ["Golden State\u2019s strength", "not known yet"]);
+  assert.deepEqual(say("Home Elo (model)", null), ["Golden State\u2019s strength", "not known"]);
   assert.equal(say("Something new", 1), null); // keeps the name of the feed
   assert.equal(a.plainFactor("Home rest (days)", 2, "LA Lakers", "Denver")[0], "LA Lakers\u2019 rest");
 });

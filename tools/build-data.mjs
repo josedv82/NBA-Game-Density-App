@@ -62,5 +62,14 @@ for (const t of TEAMS) await step("out-" + t + ".json", async () => {
   save("out-" + t + ".json", p.data || p);
 });
 
+/* 5. Who is just back from a short injury, and who changed teams. Worked out
+      from the files above, so it needs no request. */
+await step("back.json", async () => {
+  const read = (n) => JSON.parse(fs.readFileSync(file(n), "utf8")).data;
+  const logs = TEAMS.flatMap((t) => read("logs-" + t + ".json").logs);
+  const events = Object.fromEntries(TEAMS.map((t) => [t, M.injuryEvents(read("out-" + t + ".json"))]));
+  save("back.json", M.justBack(logs, events, made.slice(0, 10)));
+});
+
 fs.writeFileSync(file("made.json"), JSON.stringify({ made, season, kept }) + "\n");
 console.log("Saved " + fs.readdirSync(OUT).length + " files, made " + made + (kept.length ? "\nKept older: " + kept.join(", ") : ""));

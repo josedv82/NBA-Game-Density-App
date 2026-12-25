@@ -1574,7 +1574,7 @@ var GLOSSARY = [
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
   ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update. The Elo in the Game comparison restarts at 1500 every season. The win-chance model carries its Elo over from last season, so its arrows say Home Elo (model) and Away Elo (model) and the numbers differ, typically by about 80 points."],
-  ["Player load","Minutes combined with how little rest the player had, on a fixed 0 to 100 scale. Exposure, not risk."],
+  ["Player load","Exposure in one game, 0 to 100: minutes played multiplied by a rest factor, divided by 240 and multiplied by 100, capped at 100. The rest is the player's own rest days before the game, not the team's: no rest day (back-to-back) counts 5, one day 4, two days 3.5, three days 2, four days 1.5, five or more days 1. So 36 minutes on a back-to-back scores 75, and the same 36 minutes after two rest days scores 52.5. A score of 100 means 48 minutes with no rest day. Travel, time zones and injuries do not enter it. Exposure, not risk."],
   ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
   ["Availability","Players listed Out, Doubtful or Questionable on the newest official report; day-to-day (DTD) in the feed is shown as Questionable. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],
   ["NBA Cup final","The Cup final does not count in the 82-game totals, rankings, Elo or form, but it is a real game, so rest, travel and density count it. Earlier Cup games count as regular-season games and are labelled Cup game."],
@@ -1608,18 +1608,27 @@ function openAbout() {
   openModal('<h2 class="modal-title">About this app</h2>' +
     "<p>NBA Schedule Density looks at how hard each team's schedule is: rest days, " +
     "back-to-backs, three games in four days, travel, time-zone changes, and how those " +
-    "stack up against the opponent. Player load and injury listings sit alongside, as " +
-    "facts. " + (WIN_LIVE ? "Win chance comes from a separate model, explained under League, " +
+    "stack up against the opponent. Player load sits alongside as a fact: minutes " +
+    "in a game, weighted by the player's own rest days before it (see Glossary). " +
+    "Injury listings are shown as reported. " + (WIN_LIVE ? "Win chance comes from a separate model, explained under League, " +
     "Model. There is no injury-risk score.</p>"
       : "There is no injury-risk score and no win probability.</p>") +
-    "<p>Schedule, travel and injury data come from airball and airball_api. " +
+    '<p>Schedule, travel and injury data come from <a href="https://github.com/josedv82/airball" ' +
+    'target="_blank" rel="noopener">airball</a>, served by ' +
+    '<a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a>. ' +
     "Density profiles come from each team's own " +
     "game dates; a season opener counts as 3+ rest days. The NBA Cup final and " +
     "play-in games are left out of the 82-game totals and rankings, but rest, " +
     "travel and density count them, because the teams still played them.</p>" +
-    '<p><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> · ' +
-    '<a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> · ' +
-    '<a href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a></p>',
+    "<p>This app is part of a small suite Jose Fernandez builds in public:</p>" +
+    "<ul>" +
+    '<li><a href="https://github.com/josedv82/airball" target="_blank" rel="noopener">airball</a> — the R package that works out schedule, rest and travel.</li>' +
+    '<li><a href="https://github.com/josedv82/airball_api" target="_blank" rel="noopener">airball_api</a> — the API that serves that data to this app.</li>' +
+    '<li><a href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener">NBA Schedule Density</a> — this app.</li>' +
+    '<li><a href="https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier" target="_blank" rel="noopener">NBA Schedule XGBoost Classifier</a> — the win-chance model behind the Game card and League, Model.</li>' +
+    '<li><a href="https://josedv82.github.io/nba_schedule_meta_display/" target="_blank" rel="noopener">Schedule Density for Meta Ray-Ban Display</a> — the glasses version (<a href="https://github.com/josedv82/nba_schedule_meta_display" target="_blank" rel="noopener">code</a>).</li>' +
+    "</ul>" +
+    '<p><a href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a></p>',
     "About");
 }
 

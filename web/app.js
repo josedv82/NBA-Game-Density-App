@@ -1102,7 +1102,7 @@ function plainFactor(name, v, H, A) {
   }[name];
   if (!F) return null;
   if (!F[1]) return [F[0], "the two together"];
-  return v == null ? [F[0], "not known yet"] : F[1]();
+  return v == null ? [F[0], "not known"] : F[1]();
 }
 /* The five factors that pushed most, whatever the direction. */
 function mainFactors(rows, n) {
@@ -2879,7 +2879,10 @@ function forceHtml(p, home, away, chosen) {
   var H = shortName(home.team), A = shortName(away.team);
   return '<h4 class="force-title">What moved this prediction</h4>' +
     '<div class="force' + (state.allFactors ? " force-all" : "") + '" id="force">' + rows.map(function (r) {
-      var up = r.shap >= 0, words = plainFactor(r.key, r.raw, H, A) || [r.name, r.value];
+      /* without the injury report the model fills in the same absences for
+         both teams, so the words must not present them as facts */
+      var guess = !p.r && /unavailable|availability|^Players out/i.test(r.key);
+      var up = r.shap >= 0, words = plainFactor(r.key, guess ? null : r.raw, H, A) || [r.name, r.value];
       var tip = "It pushed the prediction towards " + (up ? H : A) + ".";
       var model = "In the model: " + r.name + " = " + r.value + ", SHAP " + (up ? "+" : "") + r.shap.toFixed(3) + ".";
       return '<button type="button" class="force-row' + (big.indexOf(r) < 0 ? " force-small" : "") + '" data-title="' + esc(words[0]) + '" data-tip="' + esc(tip) +

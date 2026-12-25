@@ -419,7 +419,6 @@ body.panel-open{overflow:hidden}
 .help-table th,.help-table td{text-align:left;font-weight:400;padding:8px 10px 8px 0;border-bottom:1px solid var(--line);vertical-align:top}
 .help-table tbody th{font-weight:600} .help-table thead th{color:var(--quiet);font-size:14px}
 .help-table td:last-child,.help-table th:last-child{text-align:right;padding-right:0;font-variant-numeric:tabular-nums}
-.help-table.change td,.help-table.change thead th:not(:first-child){text-align:right;width:74px}
 .help-table .help-sum th,.help-table .help-sum td{border-bottom:0;font-size:17px}
 .dscale{position:relative;padding:32px 0;margin:0 0 8px}
 .dscale-bar{height:14px;border-radius:7px;border:1px solid var(--border)}
@@ -435,9 +434,6 @@ body.panel-open{overflow:hidden}
 .ev-track u{position:absolute;top:3px;width:11px;height:11px;margin-left:-5px;border-radius:50%;background:#6d7671}
 .ev-track .clear{background:var(--red)}
 .help-actions{margin-top:16px}
-.change-note:empty{display:none}
-.change-note{display:flex;align-items:center;gap:10px;background:#f3ead9;border:1px solid var(--border);border-radius:9px;padding:4px 4px 4px 14px;margin-bottom:16px}
-.change-note p{margin:0;flex:1} .note-close{width:44px;height:44px;font-size:22px;flex:none}
 #toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:80;
   background:var(--text);color:var(--card);padding:12px 18px;border-radius:9px;font-weight:600}
 .skeleton .sk{background:#e9dfcd;border-radius:10px;margin-bottom:16px}

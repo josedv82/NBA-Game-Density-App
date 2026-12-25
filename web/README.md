@@ -46,8 +46,8 @@ Travel-heavy, Rest-heavy), four quick sliders, the rolling-average length,
 and every one of the 25 settings if you want to fine-tune them. A
 **How density works** (More, the footer, the (i) next to Density, and the
 Weights panel) takes the game on screen apart into rest, venue and trip,
-shows what a score means, the results behind the default weights, and what
-changed on 25 December 2026. `?help=density` in the address opens it.
+shows what a score means and the results behind the default weights.
+`?help=density` in the address opens it.
 
 **Glossary** explains the terms in plain words.
 

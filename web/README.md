@@ -32,17 +32,23 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   adding to 100, and SHAP arrows in plain words, highest first, showing what
   pushed the model each way. The five longest show, a button brings in the
   other seven, and selecting an arrow gives the name and number in the model.
+  On nights when only one team is tired, one line says what that is worth
+  between two teams like these. Under 700 px the win chance and who is out
+  come before the comparison. The tip-off is shown in the arena's time and
+  in the reader's own.
 - **Players** — who is available and who is carrying more than usual:
-  players out on the newest official report, minutes and load game by
-  game, and the whole roster as a heatmap. Just back lists regulars who
+  players out on the newest official report and since when, minutes (or
+  load) game by game, his last seven days next to a usual week, and the
+  whole roster as a heatmap. Just back lists regulars who
   are playing again after a short injury absence. Facts only, no risk score and
   no prediction about who will miss a game.
 - **League** — where a team stands against everyone else: schedule
   density with a strip for every team, rest patterns, Schedule luck (who
   is the only tired or the only fresh team, and how often), travel with a map,
-  player loads across all 30 teams, and a Model view: how often the win
-  chance is right, whether 65% really means 65%, what the model learns
-  from, and a plain-terms card saying what type of model it is, what
+  player loads across all 30 teams, ranked by minutes in the last seven
+  days, night by night and next to a usual week, and a Model view: how often the win chance is
+  right over seven seasons, whether 65% really means 65%, what the model
+  learns from, and a plain-terms card saying what type of model it is, what
   it predicts and what goes into it.
 
 The **Weights** button opens a panel over any screen. It shows what a hard
@@ -131,8 +137,23 @@ other (`EVIDENCE`). Schedule luck adds these up: plus for each night as
 the only fresh team, minus for each night as the only tired one. The
 Cup final and play-in games stay out. About 30 points over a season is
 one win, so it is small. The Tired and Fresh tags are buttons: they open
-the explanation, starting with the game they belong to, and how often
-the home team won in each case (`HOME_WINS`).
+the explanation, starting with the game they belong to: the points, what
+a tired team does worse (`TIRED_BOX`), and the home team's chance by how
+good both teams are and who is tired (`TIRED_FIT`, `chanceBy`). Those
+numbers come from 9,718 regular-season games, October 2018 to 23 December
+2026. Between even teams a tired night is worth about seven points of win
+chance, less when one team is much better.
+
+**Who is out.** For every game the app takes the last version of the NBA's
+official injury report before tip-off, from `/v1/injuries` of airball_api.
+That is the version that says who really played: of 57,195 players listed
+Out since December 2018, two played that night. A player who is out for
+months is on every list, and one who was questionable in the morning and
+played at night is on none. `reportFor` picks the list of a game. When a
+team has not sent its report yet the list is unknown, not empty: the app
+shows the one of its last game and says so. Players with the G League team
+are only counted. From the day before a game the app also asks the server
+for a newer version, at most every ten minutes (`refreshReports`).
 
 **Just back.** A regular (15 minutes a game or more, at least five
 games) who was listed Out with an injury, missed one or more games, was
@@ -146,20 +167,17 @@ injury of more than a week in about 3 of every 100 games, others in
 
 **Difficulty.** A game's difficulty starts at 50 and adds or subtracts
 for rest, travel, altitude, home court, opponent strength and recent
-form. With who is out counted, each player out on the newest report moves
-it a little further. Only players listed Out, Doubtful or Questionable on
-the newest official report count as out now; older listings are shown
-separately and do not change the score. Day-to-day (DTD) in the feed is
-shown as Questionable under Out now. Out and Doubtful count as a whole
-player in difficulty; Questionable counts as half a player.
+form. With who is out counted, each player on that game's injury report
+moves it a little further: Out and Doubtful count as a whole player,
+Questionable as half of one, Probable as none (`OUT_WEIGHT`).
 
 **Win chance.** A separate XGBoost model, published by the
 [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
 repo as small JSON files this page reads; the League Model view shows
 its track record. It is shown only for each team's next game and for
 games already played, because form, strength and injuries change after
-every game. Games today and tomorrow use the newest injury report
-(players listed Out only); once a game starts its prediction is frozen.
+every game. It uses the players listed Out, and the card says which report
+that was; once a game starts its prediction is frozen.
 Difficulty stays on every game, because it covers them all; win chance
 replaces it only on the Team screen's dark next-game card. One naming
 trap: the model's Elo carries over from last season, while the Elo in
@@ -172,26 +190,28 @@ factor based on the player's own rest days before the game, not the
 team's (5 for no rest day, 4 for one, 3.5 for two, 2 for three, 1.5 for
 four, 1 for five or more), divided by 240 and multiplied by 100, capped
 at 100. So 36 minutes on a back-to-back scores 75, and 100 always means
-48 minutes on no rest. The week against usual
-compares minutes in the last seven days with a usual week. It is
-exposure, not risk.
+48 minutes on no rest.
+
+**Usual week.** The minutes of the four weeks before the last seven days,
+divided by four. The last seven days end at the team's last game, so a
+player who is out shows no minutes. It is exposure, not risk.
 
 ## Data
 
-Schedule, player game logs and injury listings come from
+Schedule, player game logs and injury reports come from
 [airball_api](https://airball-api.onrender.com). Win chance comes from
 the model repo's published files (`win-chance-<season>.json` and
-`model-card.json`), updated three times a day in season; if that file
+`model-card.json`), updated seven times a day in season; if that file
 fails to load, the rest of the page still works.
 
 The app opens from files saved next to it in `web/data/`, not from the
 server, which sleeps when nobody uses it. `.github/workflows/publish.yml`
-runs `tools/build-data.mjs` four times a day in season and publishes the
+runs `tools/build-data.mjs` six times a day in season and publishes the
 result with GitHub Pages (Settings, Pages, Source must be "GitHub
 Actions"). The files hold the server's own answers: five seasons of
-schedule, this season's player games and the last 31 days of injury lists.
+schedule, this season's player games and this season's injury reports.
 They are not stored in the repo. The server is still asked for anything
-that is not saved: older injury lists and past seasons' player games. If
+that is not saved: past seasons' player games and injury reports. If
 the saved schedule is over 14 hours old, the app also asks the server
 quietly and redraws when it knows more results. If a request fails, the
 error shows with a Try again button. There is no built-in sample data.
@@ -214,8 +234,8 @@ node --test tests/*.test.js
 ```
 
 The tests cover the density labels, the density and difficulty sums, the
-rolling average, player load, who counts as out (including DTD counting
-half), the Cup final staying in rest and density but out of the totals,
+rolling average, player load, the injury reports (who is out, for how
+long, a list that has not been sent yet, a newer version), the Cup final staying in rest and density but out of the totals,
 the Next stretch sums, pinch points, earliest sleep, next road trip and
 game picker groups, win chance showing for the next game only and the
 model-Elo arrow labels, the verdict sentences on

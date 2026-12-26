@@ -8,7 +8,7 @@ Live: https://josedv82.github.io/NBA-Game-Density-App/web/
 
 The app in `web/` is the current version, and now the only app: plain
 HTML, CSS and JavaScript, no build step and no framework. Verdict
-first, opponent side-by-side comparison, players and injury listings,
+first, opponent side-by-side comparison, players and injury reports,
 season calendar heatmap, historical season compare, and a
 browser-local watchlist that flags upcoming back-to-backs and 2+ day
 rest deficits. Team, Next stretch lays out a chosen stretch of dates,
@@ -41,11 +41,11 @@ results; the original ones are kept as Classic.
 
 ## Data
 
-Schedule, rest, scores, player game logs and injury listings come from
+Schedule, rest, scores, player game logs and the official injury reports come from
 [airball](https://github.com/josedv82/airball) through
 [airball_api](https://github.com/josedv82/airball_api), the same source
 the rest of the suite uses. Win chance comes from the model repo's
-published JSON files, updated three times a day in season. This app
+published JSON files, updated seven times a day in season. This app
 does not rebuild schedule logic itself. It opens from files that a
 scheduled job saves next to it; see `web/README.md`.
 

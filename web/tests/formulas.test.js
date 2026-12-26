@@ -140,21 +140,7 @@ test("player rest derived from previous appearance when absent", () => {
   assert.equal(logs[1].load, 62.5); // 5 x 30 / 240 fixed scale
 });
 
-const { injuryWindow } = require("../app.js");
-test("injury window: future selected game anchors to today, not latest played", () => {
-  const rows=[{game_date_local:"2026-12-21",outcome:"W",score_for:110},
-              {game_date_local:"2027-04-04",outcome:null,score_for:null}];
-  const w=injuryWindow("2027-04-04",rows,"2026-12-24");
-  assert.equal(w.to,"2026-12-24"); assert.equal(w.from,"2026-11-24");
-  assert.equal(w.capped,true);
-});
-test("injury window: past selected game unchanged", () => {
-  const rows=[{game_date_local:"2026-12-23",outcome:"W",score_for:110}];
-  const w=injuryWindow("2026-11-23",rows,"2026-12-24");
-  assert.equal(w.to,"2026-11-23"); assert.equal(w.capped,false);
-});
-
-const { gameDifficulty, regularSeasonOnly, nextGame, defaultGameDate, splitAvailability, twoPoint } = require("../app.js");
+const { gameDifficulty, regularSeasonOnly, nextGame, defaultGameDate, twoPoint } = require("../app.js");
 test("altitude: home team at altitude gets no penalty, visitor does", () => {
   const base={eloDiff:0,oppEloBefore:1500,eloBefore:1500,formW:5,oppFormW:5,restDays:1,oppRestDays:1,travel_distance_km:0,profile:"1",venue_elevation_m:1609};
   const home=gameDifficulty({...base,is_home:true},null);
@@ -190,39 +176,6 @@ test("next game uses tip-off, not yesterday no-result", () => {
 });
 test("regular season only filters playoffs", () => {
   assert.equal(regularSeasonOnly([{season_phase:"regular"},{season_phase:"playoffs"},{}]).length,2);
-});
-test("availability split current vs recent", () => {
-  const groups=[{player:"A",latest:{status:"Out",last:"2026-12-23"}},{player:"B",latest:{status:"Out",last:"2026-11-30"}}];
-  const split=splitAvailability(groups,parseDate("2026-12-24"));
-  assert.equal(split.current.length,1); assert.equal(split.recent.length,1);
-});
-
-test("out now: only players on the newest report (Denver, 24 Dec)", () => {
-  const groups=[
-    {player:"Trevon Brazile",latest:{status:"Out",last:"2026-12-23"}},
-    {player:"Spencer Jones",latest:{status:"Out",last:"2026-12-17"}},
-    {player:"Jamal Murray",latest:{status:"Out",last:"2026-11-30"}}];
-  const split=splitAvailability(groups,parseDate("2026-12-24"));
-  assert.deepEqual(split.current.map(g=>g.player),["Trevon Brazile"]);
-  assert.equal(split.recent.length,2);
-});
-test("out now: Minnesota gives Hyland, Beringer and Shannon", () => {
-  const groups=["Bones Hyland","Joan Beringer","Terrence Shannon Jr"].map(player=>
-    ({player,latest:{status:"Out",last:"2026-12-23"}}))
-    .concat([{player:"LaMelo Ball",latest:{status:"Out",last:"2026-12-14"}}]);
-  const split=splitAvailability(groups,parseDate("2026-12-24"));
-  assert.equal(split.current.length,3);
-});
-test("out now: listed a week ago is not current; stale report means nobody out", () => {
-  const groups=[{player:"A",latest:{status:"Out",last:"2026-12-17"}}];
-  assert.equal(splitAvailability(groups,parseDate("2026-12-24")).current.length,0);
-});
-test("out now: team with no listings, and a past game anchor", () => {
-  assert.deepEqual(splitAvailability([],parseDate("2026-12-24")),{current:[],recent:[]});
-  const groups=[{player:"A",latest:{status:"Out",last:"2026-11-20"}},
-                {player:"B",latest:{status:"Out",last:"2026-11-10"}}];
-  const split=splitAvailability(groups,parseDate("2026-11-21"));
-  assert.deepEqual(split.current.map(g=>g.player),["A"]);
 });
 test("two-point shooting is field goals minus threes", () => {
   assert.deepEqual(twoPoint(10,19,3,7),{made:7,attempted:12});
@@ -267,27 +220,6 @@ test("Cup flags from the API win over the heuristic", () => {
   assert.equal(cupLabel(flagged[2]),"Cup game");
   assert.equal(countsRegular(flagged[0]),false);
   assert.equal(countsRegular(flagged[2]),true); // earlier Cup games count
-});
-
-test("DTD is Questionable and counts half in difficulty", () => {
-  const { statusLabel, availabilityWeight, availabilityTotal } =
-    require("../app.js");
-  assert.equal(statusLabel("DTD"),"Questionable");
-  assert.equal(statusLabel("Day-To-Day"),"Questionable");
-  assert.equal(statusLabel("Questionable"),"Questionable");
-  assert.equal(availabilityWeight("Out"),1);
-  assert.equal(availabilityWeight("Doubtful"),1);
-  assert.equal(availabilityWeight("DTD"),0.5);
-  assert.equal(availabilityWeight("Available"),0);
-  const groups=[{latest:{status:"Out"}},{latest:{status:"DTD"}},
-                {latest:{status:"Questionable"}}];
-  assert.equal(availabilityTotal(groups),2);
-  // shown under Out now, not pushed to Listed recently
-  const split=splitAvailability(
-    [{player:"A",latest:{status:"DTD",last:"2026-12-23"}},
-     {player:"B",latest:{status:"Out",last:"2026-12-23"}}],
-    parseDate("2026-12-24"));
-  assert.deepEqual(split.current.map(g=>g.player),["A","B"]);
 });
 
 test("missing venue city never reads as None or already there", () => {
@@ -358,16 +290,20 @@ test("game verdict: each branch", () => {
     /^Minnesota has the long trip in, 900 km\./);
   assert.match(gameVerdict({ ...base, homeDensity:55, awayDensity:57 }),
     /^Even on rest and travel\. The schedule is about even\.$/);
+  // the whole gap is home court: say so, and do not call it the schedule
+  assert.equal(gameVerdict({ ...base, homeDensity:30, awayDensity:44, homeCourt:14 }),
+    "Even on rest and travel. Only home court favours Denver.");
+  assert.equal(gameVerdict({ ...base, homeRest:2, homeDensity:30, awayDensity:44, homeCourt:9 }),
+    "Denver has more rest, 2 rest days against 1. With home court added, the schedule favours Denver.");
   assert.match(gameVerdict({ ...base, played:true, winner:"Denver", margin:19 }),
     /Denver won by 19\.$/);
 });
-test("players verdict: out count and who is just back", () => {
-  assert.equal(playersVerdict({ outCount:1, back:["A", "B"] }), "One player is out. A and B are just back from short injuries.");
-  assert.equal(playersVerdict({ outCount:0, back:[] }),
-    "Nobody is out on the latest report. No regular is just back from a short injury.");
-  assert.equal(playersVerdict({ outCount:3, back:["A"] }), "3 players are out. A is just back from a short injury.");
-  assert.equal(playersVerdict({ outCount:3, back:["A","B","C","D"] }), "3 players are out. 4 regulars are just back from short injuries.");
-  assert.equal(playersVerdict({ outCount:2, back:null }), "2 players are out.");
+test("players verdict: out, in doubt and just back", () => {
+  assert.equal(playersVerdict({ out:1, doubt:0, back:["A", "B"] }), "One player is out. A and B are just back from short injuries.");
+  assert.equal(playersVerdict({ out:0, doubt:0, back:[] }), "Nobody is out. No regular is just back from a short injury.");
+  assert.equal(playersVerdict({ out:4, doubt:1, back:["A"] }), "4 players are out, and one is in doubt. A is just back from a short injury.");
+  assert.equal(playersVerdict({ out:3, doubt:2, back:["A","B","C","D"] }), "3 players are out, and 2 are in doubt. 4 regulars are just back from short injuries.");
+  assert.equal(playersVerdict({ out:null, doubt:0, back:null }), "There is no injury report to show.");
 });
 test("league verdict: conference split and gap", () => {
   assert.match(leagueVerdict({ top10West:8, gap:6.8 }),
@@ -514,18 +450,6 @@ test("fine-tuning survives a quick slider move", () => {
 });
 
 const { availabilityAnchor, filterLogsToSchedule } = require("../app.js");
-test("availability anchor: today in season, final date when finished", () => {
-  const running = [{ game_date_local: "2026-10-21" },
-                   { game_date_local: "2027-04-11" }];
-  assert.deepEqual(availabilityAnchor(running, "2026-12-24"),
-    { date: "2026-12-24", finished: false });
-  const finished = [{ game_date_local: "2025-10-21" },
-                    { game_date_local: "2026-04-12" }];
-  assert.deepEqual(availabilityAnchor(finished, "2026-12-24"),
-    { date: "2026-04-12", finished: true });
-  assert.deepEqual(availabilityAnchor([], "2026-12-24"),
-    { date: "2026-12-24", finished: false });
-});
 test("player logs: playoff games outside the schedule are left out", () => {
   const rows = [{ game_date_local: "2026-04-12", opponent: "SAS" },
                 { game_date_local: "2026-04-10", opponent: "LAL" }];

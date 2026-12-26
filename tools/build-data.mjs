@@ -24,7 +24,10 @@ async function get(url, tries = 4) {
 }
 const list = (p, key) => Array.isArray(p) ? p : p[key] || (Array.isArray(p.data) ? p.data : (p.data || {})[key]);
 const save = (name, data) => fs.writeFileSync(file(name), JSON.stringify({ made, data }));
+const read = (name) => JSON.parse(fs.readFileSync(file(name), "utf8")).data;
+const used = new Set(["made.json"]); // files that belong here, see step 6
 async function step(name, work) {
+  used.add(name);
   try { await work(); } catch (e) {
     if (!fs.existsSync(file(name))) throw new Error(name + ": " + e.message); // nothing older to keep: stop, the old site stays
     kept.push(name + " (" + e.message + ")");
@@ -37,10 +40,13 @@ await step("schedule-" + season + ".json", async () => {
   if (!games || games.length < 2000) throw new Error("only " + (games || []).length + " rows");
   save("schedule-" + season + ".json", { games });
 });
+/* Before opening night there are no player games and no injury reports. */
+const begun = read("schedule-" + season + ".json").games.some((g) => g.score_for != null);
 
 /* 2. The four seasons before it. They no longer change, so they are fetched once. */
 for (let y = season - 1; y >= season - 4; y--) {
   const name = "schedule-" + y + ".json";
+  used.add(name);
   if (!fs.existsSync(file(name))) await step(name, async () => {
     const old = list(await get("/v1/schedule?season=" + y), "games");
     if (!old || old.length < 2000) throw new Error("only " + (old || []).length + " rows");
@@ -48,28 +54,33 @@ for (let y = season - 1; y >= season - 4; y--) {
   });
 }
 
-/* 3. Player games: one request, split into one file per team. */
-await step("logs-ATL.json", async () => {
-  const logs = list(await get("/v1/players/game-logs?season=" + season), "logs");
+/* One request for the whole season, split into one file per team. */
+const perTeam = (kind, work) => { TEAMS.forEach((t) => used.add(kind + "-" + t + ".json")); return step(kind + "-ATL.json", work); };
+
+/* 3. Player games. */
+await perTeam("logs", async () => {
+  const logs = begun ? list(await get("/v1/players/game-logs?season=" + season), "logs") : [];
   if (!Array.isArray(logs)) throw new Error("no logs in the answer");
   TEAMS.forEach((t) => save("logs-" + t + ".json", { logs: logs.filter((l) => (l.team || l.team_tricode) === t) }));
 });
 
-/* 4. Injury lists of the last 31 days, one team at a time to be kind to a small server. */
-const from = new Date(Date.parse(made.slice(0, 10)) - 30 * 86400000).toISOString().slice(0, 10);
-for (const t of TEAMS) await step("out-" + t + ".json", async () => {
-  const p = await get("/v1/teams/" + t + "/players/road-trip?from=" + from + "&days=31");
-  save("out-" + t + ".json", p.data || p);
+/* 4. The official injury report: for every game the last version before tip-off. */
+await perTeam("injuries", async () => {
+  const p = begun ? (await get("/v1/injuries?season=" + season)).data : { games: [] };
+  if (!Array.isArray(p.games) || (begun && !p.games.length)) throw new Error("no reports in the answer");
+  TEAMS.forEach((t) => save("injuries-" + t + ".json", { report_time: p.report_time, games: p.games.filter((g) => g.team === t) }));
 });
 
 /* 5. Who is just back from a short injury, and who changed teams. Worked out
       from the files above, so it needs no request. */
 await step("back.json", async () => {
-  const read = (n) => JSON.parse(fs.readFileSync(file(n), "utf8")).data;
   const logs = TEAMS.flatMap((t) => read("logs-" + t + ".json").logs);
-  const events = Object.fromEntries(TEAMS.map((t) => [t, M.injuryEvents(read("out-" + t + ".json"))]));
-  save("back.json", M.justBack(logs, events, made.slice(0, 10)));
+  const reports = Object.fromEntries(TEAMS.map((t) => [t, read("injuries-" + t + ".json").games]));
+  save("back.json", M.justBack(logs, reports, made.slice(0, 10)));
 });
+
+/* 6. Files of an older version of this script or an older season go. */
+fs.readdirSync(OUT).filter((f) => !used.has(f)).forEach((f) => fs.unlinkSync(file(f)));
 
 fs.writeFileSync(file("made.json"), JSON.stringify({ made, season, kept }) + "\n");
 console.log("Saved " + fs.readdirSync(OUT).length + " files, made " + made + (kept.length ? "\nKept older: " + kept.join(", ") : ""));

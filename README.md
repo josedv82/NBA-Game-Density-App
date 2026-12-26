@@ -1,87 +1,91 @@
 # NBA Schedule Density
 
-A static web app to explore how dense the NBA schedule gets: games in
-short windows, rest, travel and time zones, for a team and its
-opponents, season by season from 2018-19.
+Which NBA teams have it hardest, on which nights, and why. Rest, travel, time
+zones, back-to-backs, player minutes, who is out and the win chance of the next
+game.
 
-Live: https://josedv82.github.io/NBA-Game-Density-App/web/
+**[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
+works on a phone too.
 
-The app in `web/` is the current version, and now the only app: plain
-HTML, CSS and JavaScript, no build step and no framework. Verdict
-first, opponent side-by-side comparison, players and injury reports,
-season calendar heatmap, historical season compare, and a
-browser-local watchlist that flags upcoming back-to-backs and 2+ day
-rest deficits. Team, Next stretch lays out a chosen stretch of dates,
-and the win-probability model shows as the Game screen's Win chance
-card (next game and played games only) plus League, Model. Tired and
-Fresh tags mark the nights when only one team played the day before,
-League, Schedule luck adds those nights up for all 30 teams, and
-Players, Just back lists regulars playing again after a short injury
-absence. Red always means harder and blue always means easier; the
-two teams in a game are black and tan, next to their logos. The
-season chart is one bar per game in its density colour, the win
-chance reasons are short plain words with the five longest arrows
-first, and on a phone the League tables fit the screen and the Team
-page opens with three cards, five closed.
+<p><img src="images/team.png" width="880" alt="Team screen for Denver: the next game and the next seven games, coloured by how dense the schedule is" /></p>
 
-See [`web/README.md`](web/README.md) for how each screen and number
-works.
+The big number is density: how tight the schedule is that night, from 0 to 100.
+Red is harder, blue is easier.
 
-## What it shows
+## Team
 
-Four screens: Team (season and next stretch), Game (both teams side
-by side, difficulty, who is out, win chance for the next game),
-Players (availability, Just back and load, facts only) and League
-(density, rest patterns, Schedule luck, travel, player loads and the
-Model view). A Weights panel lets you
-change what counts as a hard game; the density scores are simple
-weighted indexes, not predictions. They are there to spot the hard
-stretches, nothing more. The default weights follow nine seasons of
-results; the original ones are kept as Classic.
+The whole season, one bar per game.
 
-## Data
+<p><img src="images/season.png" width="880" alt="Denver's season as bars, with the hardest seven games marked at the end of March" /></p>
 
-Schedule, rest, scores, player game logs and the official injury reports come from
-[airball](https://github.com/josedv82/airball) through
-[airball_api](https://github.com/josedv82/airball_api), the same source
-the rest of the suite uses. Win chance comes from the model repo's
-published JSON files, updated seven times a day in season. This app
-does not rebuild schedule logic itself. It opens from files that a
-scheduled job saves next to it; see `web/README.md`.
+Or the next two weeks, day by day, with the hard spots and the route.
 
-Rest is whole calendar days off before the game. A back-to-back is 0.
-The season opener has no previous game, so its rest is missing rather
-than invented. Travel is venue to venue, a load proxy, not a flight
-plan.
+<p><img src="images/next-stretch.png" width="880" alt="Denver's next 14 days, the pinch points and a map of the route" /></p>
 
-## Running it
+## Game
 
-Serve the `web/` folder with any static file server, or open
-`web/index.html` in a browser:
+Who has the tougher night?
 
-```sh
-cd web && python3 -m http.server
-```
+<p><img src="images/game.png" width="720" alt="Golden State and Denver side by side: travel, rest, sleep, games in seven days and strength" /></p>
 
-Tests, no dependencies:
+Who is likely to win, and what moved that number?
+
+<p><img src="images/win-chance.png" width="720" alt="Win chance: Denver 65 percent, with arrows for what helps each team" /></p>
+
+## Players
+
+Who is out, who is just back, and who is playing more than usual.
+
+<p><img src="images/players.png" width="880" alt="Denver's players and Nikola Jokić's minutes game by game: 135 in the last seven days against 99 in a usual week" /></p>
+
+## League
+
+Every team's season in one strip.
+
+<p><img src="images/league.png" width="880" alt="Teams ranked by density, with a coloured strip for each season" /></p>
+
+Who gets the lucky nights? A team is tired if it played the day before.
+
+<p><img src="images/schedule-luck.png" width="880" alt="Nights as the only tired team and as the only fresh team, for each team" /></p>
+
+The players with the most minutes in the last seven days.
+
+<p><img src="images/player-loads.png" width="880" alt="Players ranked by minutes in the last seven days, with a bar for each night" /></p>
+
+## On a phone
+
+<p><img src="images/phone.png" width="880" alt="Four phone screens: team, game, next stretch and player loads" /></p>
+
+## Run it
+
+Plain HTML, CSS and JavaScript. Nothing to install.
 
 ```sh
-cd web && node --test tests/*.test.js
+git clone https://github.com/josedv82/NBA-Game-Density-App
+cd NBA-Game-Density-App
+node tools/build-data.mjs        # today's data
+cd web && python3 -m http.server # open http://localhost:8000
 ```
 
-The original R/Shiny version this app grew from, and the early Excel
-prototypes, have been removed from the repo. They remain in the git
-history.
+```sh
+node --test web/tests/*.test.js  # the tests, from the main folder
+```
 
-## Part of the suite
+A job on GitHub gets new data and publishes the site six times a day in season.
 
-- [airball](https://github.com/josedv82/airball) — the schedule engine
-- [airball_api](https://github.com/josedv82/airball_api) — the API
-- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier) — the win-chance model; its predictions now show in this app, and its old site forwards to League, Model
-- [Schedule Density for Meta Ray-Ban Display](https://josedv82.github.io/nba_schedule_meta_display/) — the glasses version ([code](https://github.com/josedv82/nba_schedule_meta_display))
+How each number is worked out is in [`web/README.md`](web/README.md).
 
-Jose Fernandez on X: [@the_hidden_game](https://x.com/the_hidden_game).
+## Where the data comes from
 
-## Licence
+- Schedule, travel, box scores and the NBA's injury report:
+  [airball](https://github.com/josedv82/airball), through
+  [airball_api](https://github.com/josedv82/airball_api)
+- Win chance: [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
 
-MIT. See [LICENSE](LICENSE).
+Travel is a straight line from arena to arena. Density says how tight the
+schedule is. It doesn't predict results or injuries.
+
+There is also a [version for the Meta Ray-Ban Display glasses](https://github.com/josedv82/nba_schedule_meta_display).
+
+Logos and photos belong to the NBA and its teams. The code is MIT, see
+[LICENSE](LICENSE).

@@ -11,7 +11,7 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
 
 ## The four screens
 
-- **Team** — how hard the schedule is and when it is worst: the next game,
+- **Team**: how hard the schedule is and when it is worst: the next game,
   the next seven, season totals against the league, and the season as a
   bar chart with one bar per game, a calendar or a table. Densest nights, rest and results, and
   a comparison with last season sit underneath. A Season / Next stretch
@@ -21,7 +21,7 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   next trip by itself, and 14 days print on one A4 page. Tired against
   fresh lists the nights when only one of the two teams is on a
   back-to-back, and the game tiles and day cards carry the same mark.
-- **Game** — who has the tougher night and why: both teams' density,
+- **Game**: who has the tougher night and why: both teams' density,
   travel, rest and strength side by side, the reasons for the difficulty
   score, a map of how each team got there, who is out, and the box score
   once the game has been played. The game picker is one line that opens
@@ -36,13 +36,13 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   between two teams like these. Under 700 px the win chance and who is out
   come before the comparison. The tip-off is shown in the arena's time and
   in the reader's own.
-- **Players** — who is available and who is carrying more than usual:
+- **Players**: who is available and who is carrying more than usual:
   players out on the newest official report and since when, minutes (or
   load) game by game, his last seven days next to a usual week, and the
   whole roster as a heatmap. Just back lists regulars who
   are playing again after a short injury absence. Facts only, no risk score and
   no prediction about who will miss a game.
-- **League** — where a team stands against everyone else: schedule
+- **League**: where a team stands against everyone else: schedule
   density with a strip for every team, rest patterns, Schedule luck (who
   is the only tired or the only fresh team, and how often), travel with a map,
   player loads across all 30 teams, ranked by minutes in the last seven
@@ -246,15 +246,14 @@ weights; `tests/weights.test.js` covers the default.
 
 ## The rest of the suite
 
-- [airball](https://github.com/josedv82/airball) — the R package behind
+- [airball](https://github.com/josedv82/airball): the R package behind
   the schedule data.
-- [airball_api](https://github.com/josedv82/airball_api) — the API this
+- [airball_api](https://github.com/josedv82/airball_api): the API this
   page reads from.
-- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier)
-  — the win-chance model behind the Game card and League Model view.
-- [Schedule Density for Meta Ray-Ban Display](https://josedv82.github.io/nba_schedule_meta_display/)
-  — the glasses version ([code](https://github.com/josedv82/nba_schedule_meta_display)).
-- [NBA Schedule Density](https://github.com/josedv82/NBA-Game-Density-App)
-  — this repo. Next stretch is the stretch view, and League, Model
-  is the predictions' home. Jose Fernandez on X:
-  [@the_hidden_game](https://x.com/the_hidden_game).
+- [NBA Schedule XGBoost Classifier](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier):
+  the win-chance model behind the Game card and League Model view.
+- [Schedule Density for Meta Ray-Ban Display](https://josedv82.github.io/nba_schedule_meta_display/):
+  the glasses version ([code](https://github.com/josedv82/nba_schedule_meta_display)).
+- [NBA Schedule Density](https://github.com/josedv82/NBA-Game-Density-App):
+  this repo. Next stretch is the stretch view, and League, Model
+  is the predictions' home.

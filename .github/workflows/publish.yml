@@ -1,9 +1,10 @@
 name: Publish
 on:
   schedule:
-    # After the data server's rebuild at 09:30 UTC. Several times, because
-    # GitHub can start scheduled jobs hours late.
-    - cron: "17 10,14,18,22 * 10-12,1-6 *"
+    # After the data server's rebuild at 09:30 UTC, and more often towards
+    # tip-off, because teams keep changing their injury report. GitHub can
+    # start scheduled jobs hours late.
+    - cron: "17 0,10,14,17,20,22 * 10-12,1-6 *"
   workflow_dispatch:
   push:
     branches: [master]

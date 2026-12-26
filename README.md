@@ -1,8 +1,6 @@
 # NBA Schedule Density
 
-Which NBA teams have it hardest, on which nights, and why. Rest, travel, time
-zones, back-to-backs, player minutes, who is out and the win chance of the next
-game.
+This is a demo app to show how the data from airball R package and airball-API can be used for schedule analysis. The app showcases various analysis at a team and player level as well as descriptive and predictive modeling. 
 
 **[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
 works on a phone too.

@@ -43,11 +43,12 @@ await step("schedule-" + season + ".json", async () => {
 /* Before opening night there are no player games and no injury reports. */
 const begun = read("schedule-" + season + ".json").games.some((g) => g.score_for != null);
 
-/* 2. The four seasons before it. They no longer change, so they are fetched once. */
+/* 2. The four seasons before it. Once a day, in case one got a correction. */
 for (let y = season - 1; y >= season - 4; y--) {
   const name = "schedule-" + y + ".json";
   used.add(name);
-  if (!fs.existsSync(file(name))) await step(name, async () => {
+  const age = fs.existsSync(file(name)) ? now - new Date(JSON.parse(fs.readFileSync(file(name), "utf8")).made) : Infinity;
+  if (age > 864e5) await step(name, async () => {
     const old = list(await get("/v1/schedule?season=" + y), "games");
     if (!old || old.length < 2000) throw new Error("only " + (old || []).length + " rows");
     save(name, { games: old });

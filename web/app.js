@@ -269,20 +269,6 @@ function seasonSummary(rows) {
     wins:n(function(r){return r.outcome==="W";}), losses:n(function(r){return r.outcome==="L";}),
     cupFinals:rows.length-regular.length};
 }
-function calendarWeeks(rows) {
-  if(!rows.length) return [];
-  var byDate={}; rows.forEach(function(r){byDate[r.game_date_local]=r;});
-  var first=rows[0]._ms, last=rows[rows.length-1]._ms;
-  var start=first-((new Date(first).getUTCDay()+6)%7)*86400000;
-  var weeks=[];
-  for(var w=start; w<=last; w+=7*86400000){ var days=[];
-    for(var d=0; d<7; d++){ var ms=w+d*86400000;
-      var iso=new Date(ms).toISOString().slice(0,10);
-      days.push({date:iso, game:byDate[iso]||null}); }
-    weeks.push(days); }
-  return weeks;
-}
-
 /* Elo + form, prior games only (no leakage). K=10, home +40,
    matching the schedule model. Ratings start 1500 each season. */
 function annotateEloForm(rows){
@@ -351,7 +337,8 @@ function gameDifficulty(g, injDiff){
 
 /* Load analysis (factual exposure, no risk probability). */
 function loadMetrics(logs, teamRowsList) {
-  var byDate={}; (teamRowsList||[]).forEach(function(r){byDate[r.game_date_local]=r;});
+  var byDate={}, end=null; (teamRowsList||[]).forEach(function(r){byDate[r.game_date_local]=r;
+    if(r.outcome) end=Math.max(end||0,r._ms);});
   var played=logs.filter(function(l){return +l.minutes>0;});
   var mins=played.reduce(function(a,l){return a+(+l.minutes||0);},0);
   var wIndex=0,wMins=0,altMins=0,altGames=0,highAltMins=0;
@@ -359,47 +346,41 @@ function loadMetrics(logs, teamRowsList) {
     if(r.index!=null){wIndex+=(+l.minutes)*r.index; wMins+=+l.minutes;}
     if(r.venue_elevation_m!=null){altMins+=(+l.minutes)*(+r.venue_elevation_m);
       if(+r.venue_elevation_m>=1500){altGames++; highAltMins+=+l.minutes;}} });
-  var last=played.length?played[played.length-1]._ms:null;
+  /* The last seven days end at the team's last game, so a player who is
+     out for three weeks shows 0 minutes and not those of his last week. */
+  var last=end||(played.length?played[played.length-1]._ms:null);
   function minsBetween(a,b){return played.filter(function(l){return l._ms>a&&l._ms<=b;})
     .reduce(function(s,l){return s+(+l.minutes||0);},0);}
   var acute=last?minsBetween(last-7*86400000,last):0;
   var chronicWeekly=last?minsBetween(last-35*86400000,last-7*86400000)/4:0;
   return {minutes:Math.round(mins),
     minutesWeightedIndex:wMins?Math.round(10*wIndex/wMins)/10:null,
-    acute7:Math.round(acute), chronicWeekly:Math.round(chronicWeekly),
-    acuteChronic:chronicWeekly>0?Math.round(100*acute/chronicWeekly)/100:null,
+    end:last, acute7:Math.round(acute), chronicWeekly:Math.round(chronicWeekly),
     altitudeWeightedM:wMins?Math.round(altMins/Math.max(1,played.reduce(function(a,l){var r=byDate[l.game_date];return a+(r&&r.venue_elevation_m!=null?+l.minutes:0);},0))):null,
     highAltitudeGames:altGames, highAltitudeMinutes:Math.round(highAltMins)};
 }
 function travelDirection(rows){
-  var east={games:0,km:0},west={games:0,km:0},net=0,late=0,sleepN=0;
+  var east={games:0,km:0},west={games:0,km:0},net=0;
   rows.forEach(function(r){ var sh=+r.tz_offset_change_hours||0; net+=sh;
     var km=+r.travel_distance_km||0;
-    if(sh>0){east.games++;east.km+=km;} else if(sh<0){west.games++;west.km+=km;}
-    if(r.tipoff_utc){ var t=new Date(r.tipoff_utc);
-      if(!isNaN(t)){ var localHour=(t.getUTCHours()+t.getUTCMinutes()/60+(+r.venue_lon||0)/15+24)%24;
-        var sleep=(localHour+3.5)%24; sleepN++;
-        if(sleep>=2&&sleep<6) late++; } } });
+    if(sh>0){east.games++;east.km+=km;} else if(sh<0){west.games++;west.km+=km;} });
   return {eastGames:east.games,eastKm:Math.round(east.km),westGames:west.games,
-    westKm:Math.round(west.km),netShift:Math.round(net*10)/10,
-    lateSleepGames:late,sleepGames:sleepN};
+    westKm:Math.round(west.km),netShift:Math.round(net*10)/10};
+}
+/* Nights the team could not sleep before 02:00, of the games played.
+   rows: the whole season, because the next game says where they sleep. */
+function lateFinishes(rows){
+  var late=0,nights=0;
+  rows.forEach(function(r,i){ if(!r.outcome) return;
+    var s=sleepEstimate(r,rows[i+1]); if(!s) return;
+    nights++; if(s.late) late++; });
+  return {late:late,nights:nights};
 }
 function returnRamp(logs, returnMs){
   var after=logs.filter(function(l){return l._ms>=returnMs&&l._ms<returnMs+14*86400000&&+l.minutes>0;});
   var before=logs.filter(function(l){return l._ms<returnMs&&+l.minutes>0;});
   function mpg(list){return list.length?Math.round(10*list.reduce(function(a,l){return a+(+l.minutes||0);},0)/list.length)/10:null;}
-  return {games14:after.length, minutes14:Math.round(after.reduce(function(a,l){return a+(+l.minutes||0);},0)),
-    mpg14:mpg(after), baselineMpg:mpg(before)};
-}
-
-
-/* Injury listings anchor (handoff section 2): cap at today, never at
-   the last played game, so reports newer than that game still count. */
-function injuryWindow(selected, rows, today) {
-  var to = selected && selected < today ? selected : today;
-  var d = new Date(to + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 30);
-  return { from: d.toISOString().slice(0,10), to: to,
-           capped: !!(selected && selected > today) };
+  return {games14:after.length, mpg14:mpg(after), baselineMpg:mpg(before)};
 }
 
 /* Games that are real but not regular season: the NBA Cup final
@@ -463,26 +444,11 @@ function regularSeasonOnly(games){
   });
   return regular;
 }
-/* Injury status in plain words. The feed's DTD (day-to-day) is
-   Questionable. Difficulty counts Out and Doubtful as a whole
-   player and Questionable as half a player. */
-function statusLabel(st) {
-  st = String(st || "");
-  if (/out/i.test(st)) return "Out";
-  if (/doubt/i.test(st)) return "Doubtful";
-  if (/quest|day[- ]to[- ]day|^\s*dtd\b/i.test(st)) return "Questionable";
-  if (/avail/i.test(st)) return "Available";
-  return st || "Listed";
-}
-function availabilityWeight(st) {
-  var label = statusLabel(st);
-  return (label === "Out" || label === "Doubtful") ? 1
-    : label === "Questionable" ? 0.5 : 0;
-}
-function availabilityTotal(groups) {
-  return (groups || []).reduce(function (sum, g) {
-    return sum + availabilityWeight(g.latest && g.latest.status);
-  }, 0);
+/* What one player on the injury report counts for in difficulty: Out and
+   Doubtful a whole player, Questionable half of one. */
+var OUT_WEIGHT = { Out: 1, Doubtful: 1, Questionable: 0.5 };
+function availabilityTotal(players) {
+  return (players || []).reduce(function (sum, p) { return sum + (OUT_WEIGHT[p.status] || 0); }, 0);
 }
 function documentTitle(view, ctx) {
   ctx = ctx || {};
@@ -520,16 +486,10 @@ function defaultGameDate(rows, nowMs){
   var past=sorted.filter(function(r){return r._ms<=nowMs;});
   return (past[past.length-1]||sorted[sorted.length-1]).game_date_local;
 }
-/* Availability anchor: today while the season is running; the team's
-   final regular-season date once it is finished, so an old season
-   never shows this week's report as its "Out now". */
-function availabilityAnchor(rows, today) {
-  var dates = (rows || []).map(function (r) { return r.game_date_local; })
-    .filter(Boolean).sort();
-  if (!dates.length) return { date: today, finished: false };
-  var last = dates[dates.length - 1];
-  return last < today ? { date: last, finished: true }
-                      : { date: today, finished: false };
+/* Has the team played its last game? Then "Out now" becomes "Out at
+   season end". */
+function seasonOver(rows, today) {
+  return !!(rows || []).length && rows.every(function (r) { return r.game_date_local < today; });
 }
 /* Player logs can include playoff games the regular-season schedule
    leaves out. Keep only logs that match a schedule game (date, and
@@ -543,21 +503,6 @@ function filterLogsToSchedule(logs, rows) {
     return !l.opponent || !byDate[l.game_date] ||
       l.opponent === byDate[l.game_date];
   });
-}
-function splitAvailability(groups, anchorMs) {
-  var DAY = 86400000, current = [], recent = [];
-  function last(g) { return parseDate(g.latest && g.latest.last); }
-  function listed(g) {
-    return availabilityWeight(g.latest && g.latest.status) > 0;
-  }
-  var newest = (groups || []).map(last)
-    .filter(function (t) { return t != null && t <= anchorMs + DAY; })
-    .reduce(function (a, b) { return Math.max(a, b); }, 0);
-  var fresh = anchorMs - newest <= 2 * DAY; // older than two days: nobody is out
-  (groups || []).forEach(function (g) {
-    (fresh && listed(g) && last(g) >= newest ? current : recent).push(g);
-  });
-  return { current: current, recent: recent };
 }
 
 /* ---------- redesign pure helpers (unit-tested) ---------- */
@@ -621,8 +566,9 @@ function teamVerdict(x) {
 function gameVerdict(x) {
   /* x: {home, away, homeB2B, awayB2B, homeRest, awayRest,
          homeTravelKm, awayTravelKm, homeDensity, awayDensity,
-         played, winner, margin} names are short team names. */
-  var first;
+         homeCourt, played, winner, margin} names are short team names.
+     homeCourt: how much of the gap in density is only the venue. */
+  var first, EVEN = "Even on rest and travel.";
   if (x.homeB2B && x.awayB2B) {
     var flew = x.awayTravelKm > x.homeTravelKm ? x.away
       : x.homeTravelKm > x.awayTravelKm ? x.home : null;
@@ -641,23 +587,23 @@ function gameVerdict(x) {
       " has the long trip in, " +
       Math.round(Math.max(x.homeTravelKm || 0, x.awayTravelKm || 0)).toLocaleString("en-GB") + " km.";
   } else {
-    first = "Even on rest and travel.";
+    first = EVEN;
   }
-  var second;
-  if (Math.abs(x.homeDensity - x.awayDensity) >= 10)
-    second = "The schedule favours " +
-      (x.homeDensity < x.awayDensity ? x.home : x.away) + ".";
-  else second = "The schedule is about even.";
+  /* above 0: the home team has it easier */
+  var gap = x.awayDensity - x.homeDensity, rest = gap - (x.homeCourt || 0);
+  var second = Math.abs(rest) >= 10 ? "The schedule favours " + (rest > 0 ? x.home : x.away) + "."
+    : gap >= 10 ? (first === EVEN ? "Only home court favours " : "With home court added, the schedule favours ") + x.home + "."
+    : "The schedule is about even.";
   var out = first + " " + second;
   if (x.played && x.winner)
     out += " " + x.winner + " won by " + x.margin + ".";
   return out;
 }
 function playersVerdict(x) {
-  /* x: {outCount, back: [names] | null}, null when there is no list */
-  var first = x.outCount === 0 ? "Nobody is out on the latest report."
-    : x.outCount === 1 ? "One player is out."
-    : x.outCount + " players are out.";
+  /* x: {out: number or null without a report, doubt, back: [names] | null} */
+  var first = x.out == null ? "There is no injury report to show."
+    : (x.out === 0 ? "Nobody is out" : x.out === 1 ? "One player is out" : x.out + " players are out") +
+      (x.doubt ? ", and " + (x.doubt === 1 ? "one is" : x.doubt + " are") + " in doubt." : ".");
   if (!x.back) return first;
   var n = x.back.length;
   return first + (!n ? " No regular is just back from a short injury."
@@ -1002,7 +948,7 @@ function indexPredictions(file) {
     if (p.id) byId[p.id] = p;
     byDate[p.d + "|" + p.h + "|" + p.a] = p;
   });
-  return { byId: byId, byDate: byDate, made: file && file.made,
+  return { byId: byId, byDate: byDate, made: file && file.made, report: file && file.report,
     factors: (file && file.factors) || [] };
 }
 function predictionFor(index, r) {
@@ -1171,37 +1117,107 @@ function signed(v, dp) {
   var t = Math.abs(v).toFixed(dp == null ? 0 : dp);
   return (+t === 0 ? "" : v > 0 ? "+" : "\u2212") + t;
 }
-/* How often the home team won, 9,707 regular-season games from October
-   2018 to 23 December 2026. Fixed numbers, like EVIDENCE. */
-var HOME_WINS = [["Only the visitors are tired", 61], ["Both tired or both fresh", 55],
-  ["Only the home team is tired", 49]];
+/* The home team's win chance when you only know how good both teams are
+   and who is tired. Fitted on 9,718 regular-season games from October 2018
+   to 23 December 2026. Fixed numbers, like EVIDENCE. gap: how many points
+   better the home team is; perElo: points for one Elo of difference. */
+var TIRED_FIT = { home: 0.2388, point: 0.1296, perElo: 0.0423, "3IN4-B2B": 0.2918, "B2B": 0.2143 };
+/* tired: "home", "away" or null (nobody or both). profile: of that team. */
+function chanceBy(gap, tired, profile) {
+  var cost = tired ? TIRED_FIT[profile] : 0;
+  return 100 / (1 + Math.exp(-(TIRED_FIT.home + TIRED_FIT.point * gap + (tired === "home" ? -cost : cost))));
+}
+/* Points of win chance that a one-sided night takes from the tired team. */
+function tiredSwing(gap, tired, profile) {
+  return Math.round(Math.abs(chanceBy(gap, tired, profile) - chanceBy(gap, null)));
+}
+/* What changes in the box score of a tired team, points per 100
+   possessions with the 95% range, same games. */
+var TIRED_BOX = [["They score fewer", 1.1, 0.7, 1.5], ["They give up more", 1.3, 0.9, 1.7]];
+
+/* ---------- Injury report (pure, tested) ----------
+   One team's part of the server's /v1/injuries: for every game the last
+   version of the official report before tip-off, oldest first. Each has
+   date, filed (has the team sent it), report_time and players with
+   player_id, player, status, reason, type, out_since and missed_before.
+   Players with the G League team are listed as out by the league, but
+   they are not injured, so they are only counted. */
+function playerId(p) { return String(p.player_id || p.player); }
+function notGLeague(p) { return p.type !== "g_league"; }
+/* Only the team's own games of this season, in order. */
+function teamReports(games, rows) {
+  var dates = {};
+  rows.forEach(function (r) { dates[r.game_date_local] = 1; });
+  return (games || []).filter(function (g) { return dates[g.date]; })
+    .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+/* The newest list, or the one for the game on `date`. A team that has not
+   sent its list for a coming game is unknown, not healthy: then it is the
+   list of its last game, and own is false. A played game only has its own. */
+function reportFor(reports, date, played) {
+  var filed = reports.filter(function (r) { return r.filed && (!date || r.date <= date); });
+  var last = filed[filed.length - 1];
+  if (!last || (played && last.date !== date)) return null;
+  return { report: last, own: !date || last.date === date };
+}
+/* Who is out or in doubt on one list: Out first, longest absence first. */
+var LISTED = ["Out", "Doubtful", "Questionable", "Probable"];
+function listedPlayers(report) {
+  return report.players.filter(function (p) { return notGLeague(p) && LISTED.indexOf(p.status) >= 0; })
+    .sort(function (a, b) {
+      return LISTED.indexOf(a.status) - LISTED.indexOf(b.status) ||
+        (b.missed_before || 0) - (a.missed_before || 0) || (a.player < b.player ? -1 : 1); });
+}
+function leagueDuty(report) {
+  return report.players.filter(function (p) { return p.status === "Out" && !notGLeague(p); }).length;
+}
+/* Every absence: a run of the team's games one player was out for. */
+function absences(reports) {
+  var open = {}, all = [];
+  reports.forEach(function (r) {
+    if (!r.filed) return;
+    var still = {};
+    r.players.forEach(function (p) {
+      if (p.status !== "Out" || !notGLeague(p)) return;
+      var k = playerId(p), run = open[k];
+      if (!run) all.push(run = { player_id: p.player_id, player: p.player, first: r.date, games: 0, type: p.type });
+      run.last = r.date; run.games++; run.reason = p.reason; still[k] = run;
+    });
+    open = still;
+  });
+  return all;
+}
+/* Absences that ended in the 31 days before one list, newest first. */
+function recentAbsences(reports, report) {
+  var from = addDays(report.date, -31), out = {};
+  listedPlayers(report).forEach(function (p) { out[playerId(p)] = 1; });
+  return absences(reports.filter(function (r) { return r.date <= report.date; }))
+    .filter(function (a) { return a.last < report.date && a.last >= from && !out[playerId(a)]; }).reverse();
+}
+/* Puts a newer version of a game's list in its place. Gives back the same
+   lists when there is nothing newer. */
+function withNewer(reports, fresh) {
+  if (!fresh || !fresh.filed) return reports;
+  var old = reports.filter(function (r) { return r.date === fresh.date; })[0];
+  if (old && old.filed && old.report_time >= fresh.report_time) return reports;
+  return reports.filter(function (r) { return r !== old; }).concat([fresh])
+    .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
 
 /* ---------- Just back (pure, tested) ---------- */
-/* The injury report and the box scores spell some names differently. */
-var SAME_PLAYER = { "cameron reddish":"cam reddish", "nicolas claxton":"nic claxton",
-  "kenyon martin":"kj martin", "hansen yang":"yang hansen", "alexandre sarr":"alex sarr",
-  "carlton carrington":"bub carrington" };
-function playerKey(name) {
-  var n = String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
-    .replace(/[-\u2010-\u2015]/g, " ").replace(/[^a-z ]/g, "").replace(/ +/g, " ").trim()
-    .replace(/ (jr|sr|ii|iii|iv|v)$/, "");
-  return SAME_PLAYER[n] || n;
-}
-/* Reasons on the report that are not a new injury. */
-var NOT_NEW_INJURY = new RegExp("illness|flu|covid|virus|sick|infection|rest\\b|load|manag|maint|" +
-  "recondition|conditioning|recover|rehab|personal|not with|suspen|g league|coach|trade|gastro|" +
-  "migraine|dental|tooth|health and safety|protocols|ineligible|headache|stomach|respir|appendi|" +
-  "allerg|fever", "i");
-function isNewInjury(reason) {
-  var r = String(reason || "").replace(/injury\/illness/i, "").trim();
-  return !!r && !NOT_NEW_INJURY.test(r);
+/* Injuries on the report that are not new ones. */
+var NOT_NEW_INJURY = new RegExp("illness|flu|covid|virus|sick|infection|manag|maint|recondition|" +
+  "conditioning|recover|rehab|gastro|migraine|dental|tooth|health and safety|protocols|headache|" +
+  "stomach|respir|appendi|allerg|fever", "i");
+function isNewInjury(p) {
+  return p.status === "Out" && p.type === "injury" && !NOT_NEW_INJURY.test(p.reason);
 }
 var JUST_BACK = { minutes: 15, games: 5, daysOut: 7, daysAgo: 28 };
 /* Regulars who missed up to a week with an injury in the last four weeks
    and have played again, and the team each traded player is with now.
-   logs: this season's player games, all teams. events: { DEN: [...] } as
-   injuryEvents() returns them. today: "YYYY-MM-DD". */
-function justBack(logs, events, today) {
+   logs: this season's player games, all teams. reports: { DEN: [...] },
+   the injury reports of each team. today: "YYYY-MM-DD". */
+function justBack(logs, reports, today) {
   var DAY = 86400000, now = parseDate(today), teamDays = {}, byPlayer = {}, listed = {};
   logs.forEach(function (l) {
     if (!(+l.minutes > 0)) return;
@@ -1211,12 +1227,9 @@ function justBack(logs, events, today) {
       { date: d, team: t, minutes: +l.minutes, name: l.player_name || l.player });
   });
   Object.keys(teamDays).forEach(function (t) { teamDays[t] = Object.keys(teamDays[t]).sort(); });
-  Object.keys(events).forEach(function (t) {
-    events[t].forEach(function (e) {
-      if (!/^out$/i.test(String(e.status).trim())) return;
-      var k = t + "|" + playerKey(e.player);
-      (listed[k] = listed[k] || []).push(e);
-    });
+  Object.keys(reports).forEach(function (t) {
+    reports[t].forEach(function (r) { r.players.forEach(function (p) {
+      if (isNewInjury(p)) listed[t + "|" + r.date + "|" + playerId(p)] = p; }); });
   });
   var players = [], movedTo = {};
   Object.keys(byPlayer).forEach(function (id) {
@@ -1232,11 +1245,8 @@ function justBack(logs, events, today) {
       if (a.team !== b.team || now - parseDate(a.date) > JUST_BACK.daysAgo * DAY ||
           parseDate(b.date) - parseDate(a.date) > JUST_BACK.daysOut * DAY) continue;
       var missed = teamDays[a.team].filter(function (d) { return d > a.date && d < b.date; });
-      if (!missed.length) continue;
-      var why = (listed[a.team + "|" + playerKey(a.name)] || []).filter(function (e) {
-        return (e.first_seen || e.date) <= missed[0] && (e.last_seen || e.date) >= missed[0] &&
-          isNewInjury(e.reason); })[0];
-      if (why) hit = { player_id: id, player: last.name, team: last.team, reason: cleanReason(why.reason),
+      var why = missed.length && listed[a.team + "|" + missed[0] + "|" + id];
+      if (why) hit = { player_id: id, player: last.name, team: last.team, reason: why.reason,
         missed: missed.length, back: b.date, games: g.length - 1 - i,
         times: (hit ? hit.times : 0) + 1 };
     }
@@ -1250,41 +1260,15 @@ function nameList(names) {
   return names.length < 2 ? names.join("") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
 }
 
-/* injury listings, as the server sends them */
-function injuryEvents(data) {
-  var inj = (data && data.injuries) || {};
-  if (Array.isArray(inj.events) && inj.events.length) return inj.events;
-  if (Array.isArray(inj.spells) && inj.spells.length) return inj.spells;
-  var out = [];
-  ((data && data.players) || []).forEach(function (pl) {
-    (pl.injuries || []).forEach(function (e) {
-      var desc = String(e.description || "");
-      var m = desc.match(/last seen (\d{4}-\d{2}-\d{2})/);
-      var clean = desc.replace(/\s*\(official NBA injury report;.*\)\s*$/, "");
-      var parts = clean.split(" — ");
-      out.push({ player: pl.player, date: e.date, first_seen: e.date,
-        last_seen: m ? m[1] : e.date,
-        status: e.status || (parts.length > 1 ? parts[0] : "Listed"),
-        reason: parts.length > 1 ? parts.slice(1).join(" — ") : clean,
-        ongoing_at_window_start: !!e.ongoing_at_window_start });
-    });
-  });
-  out.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
-  return out;
-}
-function cleanReason(r) {
-  return String(r || "").replace(/^\s*Injury\/Illness\s*[-—:]\s*/i, "")
-    .replace(/^\s*Injury\/Illness\s+/i, "").trim();
-}
 if (typeof module !== "undefined" && module.exports) {
   module.exports = { deriveProfile, rawIndex, movingIndex, computeSeason,
     restIndex, annotatePlayerLoads, DEFAULT_WEIGHTS, CLASSIC_WEIGHTS, setDensityMid, parseDate, watchFlags,
-    seasonSummary, calendarWeeks, loadMetrics, travelDirection, returnRamp,
-    annotateEloForm, gameDifficulty, injuryWindow, regularSeasonOnly,
-    nextGame, defaultGameDate, splitAvailability, availabilityAnchor,
+    seasonSummary, loadMetrics, travelDirection, lateFinishes, returnRamp,
+    annotateEloForm, gameDifficulty, regularSeasonOnly,
+    nextGame, defaultGameDate, seasonOver,
     filterLogsToSchedule, twoPoint, PROFILE_LABEL,
     cupLabel, countsRegular, extraGamesLabel, cleanPlace, venueLabel,
-    statusLabel, availabilityWeight, availabilityTotal, documentTitle,
+    availabilityTotal, documentTitle,
     CONFERENCE, ordinal, densityBlend, tileColor, stripColor,
     teamVerdict, gameVerdict, playersVerdict, leagueVerdict,
     mapOldAddress, presetWeights, QUICK_GROUPS, applyQuickSliders,
@@ -1294,8 +1278,8 @@ if (typeof module !== "undefined" && module.exports) {
     sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
     indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups,
     COMPARE_LEVEL, plainFactor, mainFactors,
-    isTired, nightOf, nightCost, nightCounts, nightTable, signed, HOME_WINS,
-    injuryEvents, cleanReason, playerKey, isNewInjury, justBack, nameList };
+    isTired, nightOf, nightCost, nightCounts, nightTable, signed, chanceBy, tiredSwing,
+    teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, nameList };
 }
 
 /* ---------- browser app: four screens (handoff sections 4-10) ---------- */
@@ -1328,9 +1312,10 @@ function fmtDateLong(iso) { var ms = parseDate(iso); if (ms == null) return esc(
   var d = new Date(ms);
   return ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][d.getUTCDay()] +
     " " + d.getUTCDate() + " " + monthName(ms) + " " + d.getUTCFullYear(); }
-function todayIso() { var d = new Date();
-  return d.getFullYear() + "-" + String(d.getMonth()+1).padStart(2,"0") + "-" +
-    String(d.getDate()).padStart(2,"0"); }
+/* Today in New York, because game dates are American dates. For a reader in
+   Dubai the games of the 25th are still to come on the morning of the 26th. */
+function todayIso() {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date()); }
 function median(vals) { var a = vals.filter(function(v){return v!=null&&isFinite(+v);})
     .map(Number).sort(function(x,y){return x-y;});
   if (!a.length) return null;
@@ -1385,15 +1370,15 @@ var state = {
   games: [], gamesVersion: 0, computed: null,
   defaultRawMin: null, defaultRawMax: null,
   currentRawMin: null, currentRawMax: null,
-  logsByTeam: {}, logsLoading: {}, injuriesCache: {}, injuriesLoading: {},
-  player: null, lastN: 82, measure: "load",
+  logsByTeam: {}, logsLoading: {}, reports: {}, reportsLoading: {},
+  player: null, lastN: 82, measure: "min",
   conf: "All", whose: "own", restLoc: "All", luckSpan: "all", luckSort: null, back: null, travelTeam: null,
   whyTeam: null, boxTeam: null, restView: "summary",
   opponents: false, allFactors: false, folds: {},
   tableFilter: "All", tableSearch: "", tableSort: null,
   leagueSort: null, restSort: null,
   prevSeason: null, prevLoading: null, prevLoadingKey: null,
-  prevGamesCache: {}, prevGamesLoading: {}, injuryWindowCache: {},
+  prevGamesCache: {}, prevGamesLoading: {},
   loadError: null, loading: true
 };
 /* Async guards. renderSeq rises on every screen render; a callback
@@ -1443,7 +1428,7 @@ function readAddress() {
   state.date = q.get("date") || null;
   state.player = q.get("player") || null;
   state.lastN = Math.max(1, +q.get("n") || 82);
-  state.measure = q.get("measure") === "min" ? "min" : "load";
+  state.measure = q.get("measure") === "load" ? "load" : "min";
   state.weights = Object.assign({}, DEFAULT_WEIGHTS);
   state.rolling = 7; state.preset = "Default";
   state.quick = { rest:1, travel:1, zones:1, homeAway:1 };
@@ -1493,7 +1478,7 @@ function syncURL(push) {
   if (state.view === "players") {
     if (state.player) p.set("player", state.player);
     if (state.lastN !== 82) p.set("n", state.lastN);
-    if (state.measure !== "load") p.set("measure", state.measure);
+    if (state.measure !== "min") p.set("measure", state.measure);
   }
   var diff = {};
   Object.keys(DEFAULT_WEIGHTS).forEach(function (k) {
@@ -1508,7 +1493,7 @@ function syncURL(push) {
 function seasonLabel(y) { return y + "-" + String((y + 1) % 100).padStart(2, "0"); }
 
 /* ----- data ----- */
-/* Files saved next to the app four times a day by
+/* Files saved next to the app six times a day by
    .github/workflows/publish.yml, in the same shape as the server's
    answers. They open at once; the server may have to wake up first. */
 var DATA_BASE = "data/", dataMade = null;
@@ -1537,10 +1522,9 @@ function applyGames(games) {
   state.games = regularSeasonOnly(games);
   state.gamesVersion++;
   state.logsByTeam = {}; state.logsLoading = {};
-  state.injuriesCache = {}; state.injuriesLoading = {};
+  state.reports = {}; state.reportsLoading = {};
   state.prevSeason = null; state.prevLoading = null; state.prevLoadingKey = null;
-  /* prevGamesCache and injuryWindowCache are keyed by season and
-     survive: last season's schedule is downloaded once, not on
+  /* prevGamesCache is keyed by season and survives: last season's schedule is downloaded once, not on
      every weights-slider step. */
   state.defaultRawMin = null; state.defaultRawMax = null;
   computeCache = {}; summaryCache = {};
@@ -1769,58 +1753,45 @@ function loadLogs(tri) {
   return state.logsLoading[key];
 }
 
-/* injury listings */
-function groupInjuries(events) {
-  var by = {};
-  (events || []).forEach(function (e) {
-    var player = e.player || e.Player || "Unknown player";
-    var item = { player: player, status: e.status || e.Status || "Listed",
-      reason: cleanReason(e.reason || e.Reason || e.notes || ""),
-      first: e.first_seen || e.FirstSeen || e.date || "",
-      last: e.last_seen || e.LastSeen || e.date || "" };
-    (by[player] = by[player] || []).push(item);
-  });
-  return Object.keys(by).map(function (player) {
-    var hist = by[player].sort(function (a, b) {
-      return String(b.last || b.first).localeCompare(String(a.last || a.first)); });
-    hist = hist.filter(function (h, i) {
-      return i === 0 || JSON.stringify(h) !== JSON.stringify(hist[i-1]); });
-    return { player: player, latest: hist[0], history: hist, count: hist.length };
-  }).sort(function (a, b) {
-    return String(b.latest.last).localeCompare(String(a.latest.last)); });
+/* The injury reports of one team, one for each game of the season. */
+function loadReports(tri) {
+  var season = state.season, key = season + "|" + tri, rows = teamRows(tri);
+  if (state.reports[key]) return Promise.resolve(state.reports[key]);
+  if (state.reportsLoading[key]) return state.reportsLoading[key];
+  var url = API_BASE + "/v1/injuries?season=" + season + "&team=" + tri;
+  state.reportsLoading[key] = (season === latestSeason
+    ? loadSaved("injuries-" + tri + ".json", url) : fetchJSON(url)).then(function (p) {
+    var games = unwrap(p, "games");
+    if (!games) throw new Error("Unexpected injury report from " + url);
+    delete state.reportsLoading[key];
+    return (state.reports[key] = teamReports(games, rows));
+  }).catch(function (e) { delete state.reportsLoading[key]; throw e; });
+  return state.reportsLoading[key];
 }
-function loadInjuries(tri, anchorDate) {
-  var win = injuryWindow(anchorDate, teamRows(tri), todayIso());
-  var key = state.season + "|" + tri + "|" + win.from + "|" + win.to;
-  if (state.injuriesCache[key]) return Promise.resolve(state.injuriesCache[key]);
-  if (state.injuriesLoading[key]) return state.injuriesLoading[key];
-  var url = API_BASE + "/v1/teams/" + tri + "/players/road-trip?from=" + win.from + "&days=31";
-  /* The saved list covers the last 31 days, so it fits any window that
-     ends today. Windows in the past still come from the server. */
-  state.injuriesLoading[key] = (state.season === latestSeason && win.to === todayIso()
-    ? Promise.all([loadSaved("out-" + tri + ".json", url), loadBack()])
-      : fetchJSON(url).then(function (p) { return [p, null]; }))
-    .then(function (res) {
-      var p = res[0], moved = (res[1] && res[1].movedTo) || {}, left = {};
-      /* Traded: his old team's listing is not news about that team. */
-      Object.keys(moved).forEach(function (id) {
-        if (moved[id].team !== tri) left[playerKey(moved[id].name)] = 1; });
-      var groups = groupInjuries(injuryEvents(p.data || p))
-        .filter(function (g) { return !left[playerKey(g.player)]; });
-      var split = splitAvailability(groups, parseDate(win.to));
-      var newestLimit = new Date(parseDate(win.to) + 86400000)
-        .toISOString().slice(0, 10);
-      var newest = groups.map(function (g) { return g.latest.last; })
-        .filter(function (d) { return d && d <= newestLimit; }).sort().pop() || null;
-      var result = { groups: groups, current: split.current, recent: split.recent,
-        window: win, newest: newest };
-      state.injuriesCache[key] = result;
-      delete state.injuriesLoading[key];
-      return result;
-    }).catch(function (e) {
-      delete state.injuriesLoading[key]; throw e;
+/* Teams change their report until tip-off, so the day before a game and on
+   the day itself the app also asks the server, at most every ten minutes.
+   changed() runs only when the NBA has published something newer. */
+var newestReports = { at: 0, teams: null };
+function refreshReports(tris, changed) {
+  var season = state.season;
+  var soon = tris.some(function (tri) {
+    var next = nextGame(teamRows(tri), Date.now());
+    return next && next._ms - parseDate(todayIso()) <= 86400000; });
+  if (season !== latestSeason || !soon) return;
+  if (Date.now() - newestReports.at > 600000)
+    newestReports = { at: Date.now(), teams: fetchJSON(API_BASE + "/v1/injuries/current")
+      .then(function (p) { return unwrap(p, "teams") || []; })
+      .catch(function () { newestReports.at = 0; return []; /* the saved lists stay */ }) };
+  newestReports.teams.then(function (teams) {
+    var newer = tris.filter(function (tri) {
+      var key = season + "|" + tri, old = state.reports[key];
+      if (!old) return false;
+      state.reports[key] = withNewer(old, teamReports(
+        teams.filter(function (t) { return t.team === tri; }), teamRows(tri))[0]);
+      return state.reports[key] !== old;
     });
-  return state.injuriesLoading[key];
+    if (newer.length) changed();
+  });
 }
 /* back.json: who is just back and who changed teams, made with the other
    saved files. Only for this season. Without it both parts stay away. */
@@ -1832,52 +1803,35 @@ function loadBack() {
     .catch(function () { return null; });
   return backLoading;
 }
-/* Season injury listings in 31-day windows, cached by season, team
-   and window: changing player or Last N must not repeat the same
-   seven requests. A failed window is not cached, so it can retry. */
-function loadSeasonInjuryEvents(tri, season) {
-  var starts = [0,31,62,93,124,155,186].map(function (off) {
-    return new Date(Date.UTC(season, 9, 1) + off * 86400000)
-      .toISOString().slice(0, 10);
-  });
-  return Promise.all(starts.map(function (from) {
-    var key = season + "|" + tri + "|" + from;
-    if (!state.injuryWindowCache[key]) {
-      state.injuryWindowCache[key] = fetchJSON(API_BASE + "/v1/teams/" + tri +
-          "/players/road-trip?from=" + from + "&days=31")
-        .then(function (p) { return injuryEvents(p.data || p); })
-        .catch(function (e) {
-          delete state.injuryWindowCache[key];
-          throw e;
-        });
-    }
-    return state.injuryWindowCache[key].catch(function () { return []; });
-  })).then(function (lists) {
-    var seenEv = {}, ev = [];
-    lists.forEach(function (l) { l.forEach(function (e) {
-      var k = e.player + "|" + e.date + "|" + e.reason;
-      if (!seenEv[k]) { seenEv[k] = 1; ev.push(e); }
-    }); });
-    return ev;
-  });
+/* One player on the report, and since when. played: is the game of this
+   list over, so that it counts as missed too? */
+function injuryRowHtml(p, played, opener) {
+  var out = p.status === "Out" && p.out_since, missed = out ? p.missed_before + (played ? 1 : 0) : 0;
+  return '<li class="inj-row"><span class="status-pill st-' + p.status.toLowerCase() + '">' + esc(p.status) +
+    '</span><span class="inj-main"><strong>' + esc(p.player) + "</strong><small>" + esc(p.reason) + "</small></span>" +
+    (out ? '<span class="inj-since">' + (missed > 1 && p.out_since === opener ? "All season" : "Since " + dayMonth(p.out_since)) +
+      (missed ? "<small>" + gamesWord(missed) + " missed</small>" : "") + "</span>" : "") + "</li>";
 }
-/* over: no longer on the newest report, so "Was out" and the dates. */
-function injuryRowsNow(list) { return list.map(function (g) { return injuryGroupHtml(g); }).join(""); }
-function injuryRowsOver(list) { return list.map(function (g) { return injuryGroupHtml(g, true); }).join(""); }
+function absenceRowHtml(a) {
+  return '<li class="inj-row"><span class="status-pill st-past">Was out</span><span class="inj-main"><strong>' + esc(a.player) +
+    "</strong><small>" + esc(a.reason) + '</small></span><span class="inj-since">' + dayMonth(a.first) +
+    (a.last !== a.first ? " to " + dayMonth(a.last) : "") + "<small>" + gamesWord(a.games) + " missed</small></span></li>";
+}
+function gamesWord(n) { return n + (n === 1 ? " game" : " games"); }
 function dayMonth(iso) { return fmtDate(iso).replace(/^\w+ /, ""); }
-function injuryGroupHtml(g, over) {
-  var e = g.latest, label = statusLabel(e.status);
-  var main = '<span class="status-pill st-' + (over ? "past" : label.toLowerCase()) + '">' +
-    esc(over ? "Was " + label.toLowerCase() : label) + "</span><span class=\"inj-main\"><strong>" + esc(g.player) +
-    "</strong><small>" + esc(e.reason) + (g.count > 1 ? " · " + g.count + " listings" : "") +
-    '</small></span><span class="inj-since">' + (!over ? "since " + fmtDate(e.first)
-      : dayMonth(e.first) + (e.last && e.last !== e.first ? " to " + dayMonth(e.last) : "")) + "</span>";
-  if (g.count < 2) return '<li class="inj-row">' + main + "</li>";
-  return '<li class="inj-row"><details class="injury-group"><summary>' + main +
-    '</summary><ul class="injury-history">' + g.history.map(function (h) {
-      return "<li>" + fmtDate(h.first) + (h.last && h.last !== h.first ?
-        " to " + fmtDate(h.last) : "") + " · " + esc(statusLabel(h.status)) +
-        " · " + esc(h.reason) + "</li>"; }).join("") + "</ul></details></li>";
+/* The list itself, the players with the G League team and who came back
+   lately. moved: players who changed teams, from back.json. */
+function reportHtml(tri, reports, report, moved) {
+  var rows = listedPlayers(report), duty = leagueDuty(report), games = teamRows(tri), opener = games[0].game_date_local;
+  var played = games.some(function (r) { return r.game_date_local === report.date && r.outcome; });
+  var back = recentAbsences(reports, report).filter(function (a) {
+    var m = moved && moved[a.player_id]; return !m || m.team === tri; });
+  return (rows.length ? '<ul class="injury-list">' + rows.map(function (p) {
+      return injuryRowHtml(p, played, opener); }).join("") + "</ul>"
+      : '<p class="muted">Nobody is out.</p>') +
+    (duty ? '<p class="note">' + (duty === 1 ? "One more player is" : duty + " more players are") + " with the G League team.</p>" : "") +
+    (back.length ? '<details class="listed-month"><summary>Back in the last 31 days (' + back.length +
+      ')</summary><ul class="injury-list">' + back.map(absenceRowHtml).join("") + "</ul></details>" : "");
 }
 
 /* "Data from Fri 25 Dec, 07:00" in the footer, in the reader's own time */
@@ -1929,15 +1883,15 @@ var GLOSSARY = [
   ["3 in 4","The third game within a four-day span. A game can be both 3 in 4 and a back-to-back."],
   ["Two or more days less rest","Games where the opponent had at least two more rest days than this team."],
   ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
-  ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule. Changing Weights does not change it."],
+  ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule, and is worked out again seven times a day. Changing Weights does not change it."],
   ["SHAP contribution","How far one factor pushed this prediction. In the arrows on Game, right helps the home team and left helps the away team; longer means it mattered more. Select an arrow to see its SHAP number. It shows what the model leaned on, not proof that the factor caused the result."],
   ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
   ["Elo","Team strength from prior results only. 1500 is average; the home team gets a small edge in the update. The Elo in the Game comparison restarts at 1500 every season. The win-chance model carries its Elo over from last season, so the strength rating in its arrows differs, typically by about 80 points."],
   ["Player load","Exposure in one game, 0 to 100: minutes played multiplied by a rest factor, divided by 240 and multiplied by 100, capped at 100. The rest is the player's own rest days before the game, not the team's: no rest day (back-to-back) counts 5, one day 4, two days 3.5, three days 2, four days 1.5, five or more days 1. So 36 minutes on a back-to-back scores 75, and the same 36 minutes after two rest days scores 52.5. A score of 100 means 48 minutes with no rest day. Travel, time zones and injuries do not enter it. Exposure, not risk."],
-  ["Week against usual","Minutes in the last seven days divided by the usual week (the prior 28 days, divided by four). 1.0 is a usual week. No red or green: it is exposure, not risk."],
-  ["Availability","Players listed Out, Doubtful or Questionable on the newest official report; day-to-day (DTD) in the feed is shown as Questionable. An empty list does not mean everyone is healthy. No injury-risk probability anywhere in this app."],
+  ["Usual week","The minutes of the four weeks before the last seven days, divided by four. The last seven days end at the team's last game, so a player who is out shows no minutes. It is exposure, not risk."],
+  ["Injury report","The NBA's official report. For every game the app takes the last version before tip-off, the one that says who really played. Out means out. Doubtful and Questionable players can still play. Until a team has sent its report for a game, the app shows the list of its last game and says so. Players with the G League team are only counted. No injury-risk probability anywhere in this app."],
   ["NBA Cup final","The Cup final does not count in the 82-game totals, rankings, Elo or form, but it is a real game, so rest, travel and density count it. Earlier Cup games count as regular-season games and are labelled Cup game."],
   ["Play-in","Play-in games do not count in the 82-game totals, rankings, Elo or form, but rest, travel and density count them, so a team that came through the play-in does not look rested before its playoff opener."],
   ["Travel","Venue to venue distance into the game, not the actual flight routing. Trips east and west count games where the time zone shifted that way."],
@@ -2000,12 +1954,25 @@ function openTiredHelp(r) {
   var said = night ? "Only " + name + (done ? " was" : " is") + " tired. That usually costs a team about " +
       fmt(nightCost(hit.profile), 1) + " points."
     : "Both teams " + (done ? "were " : "are ") + (isTired(r.profile) ? "tired, so it evens out." : "fresh, so neither has an edge.");
-  /* cost: a dot with its range on a line of 0 to 4 points */
-  var cost = function (text, e, profile) {
-    return '<div class="' + (night && hit.profile === profile ? "tf-this" : "") + '"><span>' + text + '</span><span class="tf-range" aria-hidden="true"><i style="left:' +
+  /* line: a dot with its range on a line of 0 to 4 points */
+  var line = function (text, e, on) {
+    return '<div class="' + (on ? "tf-this" : "") + '"><span>' + text + '</span><span class="tf-range" aria-hidden="true"><i style="left:' +
       e[2] * 25 + "%;width:" + (e[3] - e[2]) * 25 + '%"></i><u style="left:' + e[1] * 25 + '%"></u></span><strong>' + fmt(e[1], 1) +
       '</strong><small class="sr-only">points, between ' + e[2] + " and " + e[3] + "</small></div>"; };
-  var which = !night ? 1 : hit.is_home ? 2 : 0;
+  var cost = function (text, e, profile) { return line(text, e, night && hit.profile === profile); };
+  var axis = '<div class="tf-axis" aria-hidden="true"><span></span><span><em>0</em><em>1</em><em>2</em><em>3</em><em>4</em></span></div></div>';
+  /* the grid: who is tired by how good the teams are, this game marked */
+  var kind = night ? hit.profile : "3IN4-B2B", who = !night ? null : hit.is_home ? "home" : "away";
+  var gaps = [[-8, "Visitors much better"], [-4, "Visitors better"], [0, "Even teams"], [4, "Home better"], [8, "Home much better"]];
+  var gap = (home.eloBefore - away.eloBefore) * TIRED_FIT.perElo;
+  var near = gaps.reduce(function (a, b) { return Math.abs(b[0] - gap) < Math.abs(a[0] - gap) ? b : a; })[0];
+  var grid = '<div class="table-wrap"><table class="tf-grid"><thead><tr><td></td>' + gaps.map(function (c) { return "<th scope=col>" + c[1] + "</th>"; }).join("") +
+    "</tr></thead><tbody>" + [["Only the visitors are tired", "away"], ["Both tired or both fresh", null], ["Only the home team is tired", "home"]].map(function (w) {
+      return "<tr><th scope=row>" + w[0] + "</th>" + gaps.map(function (c) {
+        var v = Math.round(chanceBy(c[0], w[1], kind)), on = w[1] === who && c[0] === near;
+        return '<td class="' + (on ? "tf-here" : "") + '" style="background:rgba(94,72,38,' + (0.05 + 0.5 * Math.max(0, v - 25) / 60).toFixed(2) + ')">' + v + "%" +
+          (on ? '<span class="sr-only">, ' + (example ? "the example" : "this game") + "</span>" : "") + "</td>"; }).join("") + "</tr>"; }).join("") +
+    "</tbody></table></div>";
   openModal('<div class="help"><h2 class="modal-title">Tired and fresh</h2>' +
     '<p class="tf-game">' + (example ? "Example: " : "") + esc(shortName(away.team)) + " at " + esc(shortName(home.team)) + ", " + fmtDate(r.game_date_local) + "</p>" +
     '<div class="tf-pic">' + tfDaysHtml(r) + tfDaysHtml(o) + "</div>" +
@@ -2013,15 +1980,17 @@ function openTiredHelp(r) {
     '<dl class="tf-terms"><div><dt><span class="tf-pill tf-tired">Tired</span></dt><dd>They played the day before, so this is the second night of a back-to-back.</dd></div>' +
     '<div><dt><span class="tf-pill tf-fresh">Fresh</span></dt><dd>They had at least one day off before this game.</dd></div></dl>' +
     "<h3>What it usually costs, in points</h3>" +
-    '<div class="tf-chart">' + cost("Back-to-back and third game in four days", EVIDENCE[0], "3IN4-B2B") + cost("Any other back-to-back", EVIDENCE[1], "B2B") +
-    '<div class="tf-axis" aria-hidden="true"><span></span><span><em>0</em><em>1</em><em>2</em><em>3</em><em>4</em></span></div></div>' +
+    '<div class="tf-chart">' + cost("Back-to-back and third game in four days", EVIDENCE[0], "3IN4-B2B") + cost("Any other back-to-back", EVIDENCE[1], "B2B") + axis +
     '<p class="note">The dot is our best estimate. The real number is probably somewhere on the bar.</p>' +
+    "<h3>What they do worse</h3>" +
+    "<p>They shoot a little worse and the other team shoots a little better. In points per 100 possessions:</p>" +
+    '<div class="tf-chart">' + TIRED_BOX.map(function (e) { return line(e[0], e, false); }).join("") + axis +
+    '<p class="note">Turnovers, free throws and how many threes they take stay the same.</p>' +
     "<h3>How often the home team wins</h3>" +
-    '<div class="tf-chart tf-wins">' + HOME_WINS.map(function (w, i) {
-      return '<div class="' + (i === which ? "tf-this" : "") + '"><span>' + w[0] + '</span><span class="tf-track" aria-hidden="true"><i style="width:' + w[1] +
-        '%"></i></span><strong>' + w[1] + "%</strong></div>"; }).join("") + "</div>" +
-    '<p class="note">The white line is 50%. The highlighted row' + (night ? "s match " : " matches ") + (example ? "the example" : "this game") +
-    ". All of this comes from about 9,700 regular-season games since October 2018. The points also take home court and the strength of both teams into account.</p>" +
+    "<p>It depends on how good both teams are. Being tired moves it by about seven points between even teams" + (kind === "B2B" ? ", or five on this kind of back-to-back" : "") + ".</p>" + grid +
+    '<p class="note">' + (example ? "The example" : "This game") + " is the marked box. Better is about 4 points a game, much better about 8. " +
+    "The table knows nothing else about a game: not who is out, for example. All of this comes from about 9,700 regular-season games since October 2018. " +
+    "The points also take home court and the strength of both teams into account.</p>" +
     "<h3>This doesn’t mean:</h3>" +
     "<ul><li>The players feel tired. We only look at the calendar.</li>" +
     "<li>More days off is always better. Two or three days gave no clear extra over one.</li>" +
@@ -2853,19 +2822,21 @@ function winCardHtml(g, o) {
   var picked = mine === 50 ? "The model had it even. "
     : "The model picked " + shortName(mine > 50 ? g.team : g.opponent) + ". ";
   var note = played
-    ? picked + (p.r ? "" : "It did not have the injury report. ") + shortName(+g.score_for > +g.score_against
-        ? g.team : g.opponent) + " won."
+    ? picked + shortName(+g.score_for > +g.score_against ? g.team : g.opponent) + " won."
     : Date.now() - new Date(state.predictions.made) > 36 * 3600000
     ? "This has not updated since " + made + ", so treat it with care."
-    : p.r ? "Uses the injury report. Updated " + made + "."
-    : "Updated " + made + ". The injury report is not in yet, so it assumes a usual number of " +
-      "players out on both sides.";
+    : "Updated " + made + (state.predictions.report ? ", with the injury report of " + madeLabel(state.predictions.report) : "") + "." +
+      (p.r ? "" : " At least one of the teams had not sent its list yet, so for that team it uses the one of its last game.");
+  var night = nightOf(g), tired = night === "tired" ? g : o;
+  var swing = night && tiredSwing((home.eloBefore - away.eloBefore) * TIRED_FIT.perElo, tired.is_home ? "home" : "away", tired.profile);
   return head + '<div class="win-bar" role="img" aria-label="' + esc(shortName(g.team) + " " + mine +
       "%, " + shortName(g.opponent) + " " + (100 - mine) + "%") + '">' +
     '<span class="win-mine" style="width:' + mine + '%"></span></div>' +
     '<div class="win-ends"><span>' + logoHtml(g.team, "badge-sm") + "<strong>" + mine + "%</strong><em>" + esc(shortName(g.team)) +
     "</em></span><span><em>" + esc(shortName(g.opponent)) + "</em><strong>" + (100 - mine) + "%</strong>" + logoHtml(g.opponent, "badge-sm") + "</span></div>" +
     '<p class="note">' + esc(note) + "</p>" +
+    (night ? '<p class="win-tired">Only ' + esc(shortName(tired.team)) + (played ? " was " : " is ") + tfTag("tired", tired) +
+      ". Between two teams like these that usually takes about " + swing + " points off their win chance.</p>" : "") +
     forceHtml(p, home, away, g.team);
 }
 /* The force plot. Right always helps the home team, left the away team.
@@ -2879,10 +2850,7 @@ function forceHtml(p, home, away, chosen) {
   var H = shortName(home.team), A = shortName(away.team);
   return '<h4 class="force-title">What moved this prediction</h4>' +
     '<div class="force' + (state.allFactors ? " force-all" : "") + '" id="force">' + rows.map(function (r) {
-      /* without the injury report the model fills in the same absences for
-         both teams, so the words must not present them as facts */
-      var guess = !p.r && /unavailable|availability|^Players out/i.test(r.key);
-      var up = r.shap >= 0, words = plainFactor(r.key, guess ? null : r.raw, H, A) || [r.name, r.value];
+      var up = r.shap >= 0, words = plainFactor(r.key, r.raw, H, A) || [r.name, r.value];
       var tip = "It pushed the prediction towards " + (up ? H : A) + ".";
       var model = "In the model: " + r.name + " = " + r.value + ", SHAP " + (up ? "+" : "") + r.shap.toFixed(3) + ".";
       return '<button type="button" class="force-row' + (big.indexOf(r) < 0 ? " force-small" : "") + '" data-title="' + esc(words[0]) + '" data-tip="' + esc(tip) +
@@ -2933,21 +2901,20 @@ function loadModelCard() {
   var seq = renderSeq;
   fetchJSON(WIN_BASE + "model-card.json", 15000).then(function (c) {
     if (seq !== renderSeq || !$("model-body")) return;
-    var L = c.last_season, N = c.this_season;
+    var A = c.all, N = c.this_season, S = c.seasons;
     function pct(v) { return fmt(100 * v) + "%"; }
     var h = '<section class="card"><div class="totals model-totals">' +
-      [["Picked the winner, " + L.label, pct(L.right), "Of " + fmtInt(L.games) + " games it had never seen"],
-       ["Always picking the home team", pct(L.home), "The simplest rule to beat"],
-       ["Picked the winner so far, " + N.label, pct(N.right), "Of " + fmtInt(N.games) +
-         " games. Home teams won " + pct(N.home)]]
+      [["Picked the winner", pct(A.right), "In " + fmtInt(A.games) + " games it had never seen, " + A.label],
+       ["Always picking the stronger team", pct(A.stronger), "By Elo. Always the home team: " + pct(A.home)],
+       ["This season so far", pct(N.right), "Of " + fmtInt(N.games) + " games. The stronger team won " + pct(N.stronger)]]
       .map(function (d) { return '<div class="total"><span class="total-label">' + d[0] +
         '</span><strong class="total-figure">' + d[1] + "</strong><small>" + d[2] + "</small></div>"; })
       .join("") + "</div></section>";
     h += '<div class="stretch-two"><section class="card"><h3>When it says 65%, is it 65%?</h3>' +
-      '<p class="note">' + L.label + ", games grouped by the home team's win chance.</p>" +
+      '<p class="note">' + A.label + ", games grouped by the home team's win chance.</p>" +
       '<div class="cal-row cal-headrow"><span>Model said</span><span></span><span>Home won</span></div>' +
       c.calibration.map(function (b) {
-        return '<div class="cal-row"><span>' + pct(b.said) + "<small>" + b.games + " games</small></span>" +
+        return '<div class="cal-row"><span>' + pct(b.said) + "<small>" + fmtInt(b.games) + " games</small></span>" +
           '<span class="cal-track"><i class="cal-said" style="left:' + 100 * b.said + '%"></i>' +
           '<i class="cal-was" style="left:' + 100 * b.was + '%"></i></span><strong>' + pct(b.was) + "</strong></div>";
       }).join("") + '<p class="chart-key"><span><i class="cal-key-said"></i>Model said</span>' +
@@ -2959,6 +2926,19 @@ function loadModelCard() {
           Math.max(1, (100 * v.auc - 50) * 2) + '%"></i></span><strong>' + fmt(100 * v.auc) + "</strong></div>";
       }).join("") + '<p class="model-point">On its own, the schedule is close to a coin flip. ' +
       "It matters for how tired a team is, but it rarely decides who wins.</p></section></div>";
+    /* season by season, on a line from 50 to 75% */
+    var at = function (v) { return (Math.max(0, Math.min(25, 100 * v - 50)) * 4).toFixed(1); };
+    var best = Math.max.apply(null, S.map(function (x) { return x.right; })), worst = Math.min.apply(null, S.map(function (x) { return x.right; }));
+    h += '<section class="card"><h3>Season by season</h3>' +
+      '<p class="note">How often it picked the winner. Each season was predicted by a model that had only seen the seasons before it.</p>' +
+      '<div class="cal-row cal-headrow"><span>Season</span><span class="cal-axis"><em>50%</em><em>75%</em></span><span>Model</span></div>' +
+      S.concat([N]).map(function (x) {
+        return '<div class="cal-row"><span>' + esc(x.label) + "<small>" + fmtInt(x.games) + ' games</small></span><span class="cal-track">' +
+          '<i class="cal-said" style="left:' + at(x.stronger) + '%"></i><i class="cal-was" style="left:' + at(x.right) + '%"></i></span><strong>' + pct(x.right) +
+          '</strong><span class="sr-only">the stronger team ' + pct(x.stronger) + "</span></div>";
+      }).join("") + '<p class="chart-key"><span><i class="cal-key-was"></i>Model</span>' +
+      '<span><i class="cal-key-said"></i>Always the stronger team</span></p>' +
+      '<p class="note">A season can be kind or not: from ' + pct(worst) + " to " + pct(best) + ". One season says little, all of them say more.</p></section>";
     h += '<section class="card"><h3>The model, in plain terms</h3>' +
       '<p><strong>Type:</strong> XGBoost, a gradient-boosted decision-tree model. ' +
       'It learns from past games which combinations of facts tended to go with a home win.</p>' +
@@ -2974,8 +2954,9 @@ function loadModelCard() {
       'this game\'s chance up or down.</p></section>';
     h += '<section class="card"><h3>How it works</h3><p>The model has studied every game from ' +
       esc(c.train) + ". For each new game it looks at team strength, who is listed out and the schedule, and gives " +
-      "a win chance for each team's next game only. It updates three times a day. It does not know about trades until results show them, or about " +
-      "rested players until they are listed. Weights do not change it.</p>" +
+      "a win chance for each team's next game only. It updates seven times a day, more often towards tip-off, because teams keep changing their injury report. " +
+      "Who is out comes from the last version of the NBA's official report for each game. If a team has not sent one yet, the model uses the list of its last game. " +
+      "It does not know about trades until results show them. Weights do not change it.</p>" +
       '<p class="note">Updated ' + madeLabel(c.made) + '. <a href="https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier" ' +
       'target="_blank" rel="noopener">Code and method</a></p></section>';
     $("model-body").innerHTML = h;
@@ -3651,13 +3632,14 @@ function renderTeam(el) {
 
 /* ----- Game screen ----- */
 function tipoffLabel(g) {
-  if (!g.tipoff_utc) return fmtDateLong(g.game_date_local);
-  try {
-    var fmtT = new Intl.DateTimeFormat("en-GB", {
-      timeZone: g.venue_tz || undefined, weekday: "short", day: "numeric",
-      month: "short", year: "numeric", hour: "numeric", minute: "2-digit" });
-    return fmtT.format(new Date(g.tipoff_utc));
-  } catch (e) { return fmtDateLong(g.game_date_local); }
+  if (!g.tipoff_utc || isNaN(new Date(g.tipoff_utc))) return fmtDateLong(g.game_date_local);
+  var at = new Date(g.tipoff_utc);
+  function clock(tz, day) {
+    return new Intl.DateTimeFormat("en-GB", Object.assign({ timeZone: tz, hour: "2-digit", minute: "2-digit" },
+      day ? { weekday: "short", day: "numeric", month: "short" } : {})).format(at); }
+  var there = clock(g.venue_tz || undefined, true), here = clock(undefined, true);
+  return there + (g.venue_tz && here !== there
+    ? " (" + (here.replace(/,.*/, "") === there.replace(/,.*/, "") ? clock(undefined) : here) + " your time)" : "");
 }
 /* One row of the comparison. The bars show the numbers as they are. The
    marked side gets a red number when it is the harder one, a black number
@@ -3753,7 +3735,7 @@ function loadBoxScore(g) {
     var body = $("box-body"); if (!body || !stillCurrent()) return;
     var rows = (logsFor(tri, season) || [])
       .filter(function (l) { return l.game_date === g.game_date_local; })
-      .sort(function (a, b) { return (b.load || 0) - (a.load || 0); });
+      .sort(function (a, b) { return (+b.minutes || 0) - (+a.minutes || 0); });
     if (!rows.length) {
       body.innerHTML = '<p class="empty-state">Box score not published yet.</p>';
       return;
@@ -3785,7 +3767,7 @@ function loadBoxScore(g) {
       });
       var maxLoad = Math.max.apply(null, rows.map(function (r) { return r.load || 0; }).concat([1]));
       body.innerHTML = '<p class="note">' + esc(shortName(tri)) +
-        ", sorted by load. Every column sorts.</p>" +
+        ", most minutes first. Every column sorts.</p>" +
         '<div class="table-wrap"><table class="data box-table"><thead><tr>' +
         cols.map(function (c) {
           return '<th><button type="button" class="th-sort" data-box-sort="' + c[0] +
@@ -3853,68 +3835,54 @@ function alsoPlayingHtml(g) {
   }).join("") + "</div>";
 }
 function whoIsOutHtml() {
-  return "<h3>Who is out</h3><div id=\"who-out\"><p class=\"muted\">Checking the latest report…</p></div>";
+  return "<h3>Who is out " + infoBtn("Injury report", "the injury report") +
+    '</h3><div id="who-out"><p class="muted">Loading the injury report…</p></div>';
 }
 function loadWhoIsOut(g, o) {
-  var seq = renderSeq, season = state.season;
-  var whyTeam = state.whyTeam || g.team;
-  function stillCurrent() {
-    return seq === renderSeq && season === state.season &&
-      state.view === "game" && state.team === g.team &&
-      state.date === g.game_date_local &&
-      (state.whyTeam || g.team) === whyTeam;
-  }
-  Promise.all([
-    loadInjuries(g.team, g.game_date_local).catch(function () { return null; }),
-    loadInjuries(g.opponent, g.game_date_local).catch(function () { return null; })
-  ]).then(function (res) {
-    if (!stillCurrent()) return;
+  var seq = renderSeq, season = state.season, played = g.score_for != null, tris = [g.team, g.opponent];
+  function draw() {
     var el = $("who-out");
-    var withOut = $("with-out");
-    if (res[0] && res[1] && withOut) {
-      var tri = whyTeam;
-      var mineData = tri === g.team ? res[0] : res[1];
-      var theirsData = tri === g.team ? res[1] : res[0];
-      /* Out and Doubtful count whole, Questionable (DTD) half. */
-      var mine = availabilityTotal(mineData.current);
-      var theirs = availabilityTotal(theirsData.current);
-      var row = tri === g.team ? g : o;
-      var score = gameDifficulty(row, mine - theirs).score;
-      function players(n) {
-        return fmt(n, n % 1 ? 1 : 0) + " player" + (n === 1 ? "" : "s");
-      }
-      var anyQuestionable = mineData.current.concat(theirsData.current)
-        .some(function (x) {
-          return statusLabel(x.latest.status) === "Questionable"; });
-      withOut.innerHTML = "<strong>With who is out counted, " + players(mine) +
-        " against " + players(theirs) + ", it is " + score +
-        " for " + esc(shortName(tri)) + ".</strong>" +
-        (anyQuestionable
-          ? " Questionable players count as half a player." : "");
-    } else if (withOut) {
-      withOut.textContent = "Injury listings unavailable, so this score excludes who is out.";
-    }
-    if (!el) return;
-    function col(tri, data) {
-      if (!data) return '<div><h4>' + esc(shortName(tri)) + '</h4>' +
-        '<p class="empty-state">Listings unavailable.</p></div>';
-      var h = "<div><h4>" + esc(shortName(tri)) + ", " + data.current.length +
-        " player" + (data.current.length === 1 ? "" : "s") + "</h4>";
-      h += data.current.length
-        ? '<ul class="injury-list">' + injuryRowsNow(data.current) + "</ul>"
-        : '<p class="muted">Nobody on the latest report.</p>';
-      if (data.recent.length)
-        h += '<details class="listed-month"><summary>Last 31 days, no longer on the ' +
-          "report (" + data.recent.length + ')</summary><ul class="injury-list">' +
-          injuryRowsOver(data.recent) + "</ul></details>";
-      return h + "</div>";
-    }
-    var newest = [res[0] && res[0].newest, res[1] && res[1].newest]
-      .filter(Boolean).sort().pop();
-    el.innerHTML = (newest ? '<p class="note">On the latest report, ' +
-      fmtDate(newest) + ".</p>" : "") +
-      '<div class="injury-cols">' + col(g.team, res[0]) + col(g.opponent, res[1]) + "</div>";
-  });
+    if (!el || seq !== renderSeq || season !== state.season) return;
+    var found = tris.map(function (tri) {
+      var reports = state.reports[season + "|" + tri];
+      return reports && reportFor(reports, g.game_date_local, played); });
+    drawWithOut(g, o, found);
+    var times = found.filter(function (f) { return f && f.own; }).map(function (f) { return f.report.report_time; }).sort();
+    loadBack().then(function (back) {
+      if (seq !== renderSeq) return;
+      el.innerHTML = (times.length ? '<p class="note">' + (played ? "The last official report before the game."
+          : "Official report of " + madeLabel(times[times.length - 1]) + ". Teams can change it until tip-off.") + "</p>" : "") +
+        '<div class="injury-cols">' + tris.map(function (tri, i) {
+          var reports = state.reports[season + "|" + tri], f = found[i];
+          return "<div><h4>" + esc(shortName(tri)) + "</h4>" +
+            (!reports ? '<p class="empty-state">The injury report did not load. <button type="button" class="link-btn" data-report-retry>Try again</button></p>'
+            : !f ? '<p class="muted">There is no report for this game.</p>'
+            : (f.own ? "" : '<p class="note">' + esc(shortName(tri)) + " has not sent a report for this game yet. This is the list of its last one, " +
+                fmtDate(f.report.date) + ".</p>") + reportHtml(tri, reports, f.report, back && back.movedTo)) + "</div>";
+        }).join("") + "</div>";
+      el.querySelectorAll("[data-report-retry]").forEach(function (b) { b.addEventListener("click", load); });
+    });
+  }
+  function load() {
+    Promise.all(tris.map(function (tri) { return loadReports(tri).catch(function () { return null; }); }))
+      .then(function () { draw(); if (!played) refreshReports(tris, draw); });
+  }
+  load();
+}
+/* Difficulty again, now with the players who are out. */
+function drawWithOut(g, o, found) {
+  var el = $("with-out"), tri = state.whyTeam || g.team, mine = tri === g.team ? 0 : 1;
+  if (!el) return;
+  if (!found[0] || !found[1]) {
+    el.textContent = "Without the injury report of both teams this score leaves out who is out.";
+    return;
+  }
+  var lists = found.map(function (f) { return listedPlayers(f.report); }), n = lists.map(availabilityTotal);
+  function players(v) { return fmt(v, v % 1 ? 1 : 0) + " player" + (v === 1 ? "" : "s"); }
+  el.innerHTML = "<strong>With who is out counted, " + players(n[mine]) + " against " + players(n[1 - mine]) + ", it is " +
+    gameDifficulty(mine ? o : g, n[mine] - n[1 - mine]).score + " for " + esc(shortName(tri)) + ".</strong>" +
+    (lists[0].concat(lists[1]).some(function (p) { return p.status === "Questionable"; })
+      ? " Questionable players count as half a player." : "");
 }
 function renderGame(el) {
   var rows = teamRows(), g = selectedGame();
@@ -3936,6 +3904,7 @@ function renderGame(el) {
     homeTravelKm: +home.travel_distance_km || 0,
     awayTravelKm: +away.travel_distance_km || 0,
     homeDensity: home.index, awayDensity: away.index,
+    homeCourt: densityParts(away, state.computed.rows).venue - densityParts(home, state.computed.rows).venue,
     played: played, winner: winner ? shortName(winner) : null,
     margin: played ? Math.abs(+g.score_for - +g.score_against) : null
   });
@@ -3971,7 +3940,7 @@ function renderGame(el) {
         ? ". Play-in game: left out of the 82-game totals and rankings, " +
           "but rest, travel and density count it"
         : cupLabel(g) ? ". NBA Cup game" : "") +
-    (played ? "" : g._ms < parseDate(todayIso()) ? ". Result pending." : "") +
+    (played ? "" : g._ms < parseDate(todayIso()) ? ". Result pending" : "") +
     ".</p></div>" +
     '<div class="title-actions"><button type="button" class="btn btn-ghost" id="watch-btn">' +
     (watched ? "Watching " + esc(shortName(state.team)) : "Watch " + esc(shortName(state.team))) +
@@ -3983,7 +3952,9 @@ function renderGame(el) {
       return r._ms <= g._ms && r._ms > g._ms - days * 86400000; }).length;
   }
   function tiredPill(row) { return " " + tfTag(isTired(row.profile) ? "tired" : "fresh", row); }
-  h += '<section class="card compare-card"><div class="compare-head">' +
+  /* On a phone the win chance and who is out come first (style.css). */
+  var hasWin = predictionFor(state.predictions, g) && winAllowed(g, nextGame(rows, Date.now()));
+  h += '<div class="game-flow' + (hasWin ? " has-win" : "") + '"><section class="card compare-card"><div class="compare-head">' +
     '<div class="compare-team">' + logoHtml(g.team, "badge-md") +
     "<span><strong>" + esc(shortName(g.team)) + "</strong><small>" +
     (g.is_home ? "Home" : "Away") + tiredPill(g) + '</small></span><strong class="compare-density" style="background:' + tileColor(g.index) + '">' +
@@ -4085,11 +4056,9 @@ function renderGame(el) {
 
   if (played) {
     h += '<section class="card">' + boxScoreHtml(g, o) + "</section>";
-    h += '<section class="card">' + whoIsOutHtml() + "</section>";
-  } else {
-    h += '<section class="card">' + whoIsOutHtml() + "</section>";
   }
-  h += '<section class="card">' + alsoPlayingHtml(g) + "</section>";
+  h += '<section class="card out-card">' + whoIsOutHtml() + "</section>";
+  h += '<section class="card">' + alsoPlayingHtml(g) + "</section></div>";
 
   el.innerHTML = h;
   bindCommon(el);
@@ -4133,6 +4102,18 @@ function justBackHtml(p) {
     (p.times > 1 ? ", " + p.times + " absences in four weeks" : "") + '</small></span><span class="inj-since">since ' +
     fmtDate(p.back) + "</span></li>";
 }
+/* His last seven days next to a usual week, as two bars on one scale. */
+function weekHtml(lm, enough, over) {
+  var max = Math.max(lm.acute7, lm.chronicWeekly, 1);
+  function bar(label, mins, cls) {
+    return '<div class="week-row"><span>' + label + '</span><span class="week-track"><i class="' + cls + '" style="width:' +
+      (100 * mins / max).toFixed(1) + '%"></i></span><strong>' + mins + " min</strong></div>";
+  }
+  return '<div class="week-bars">' + bar(over ? "Last seven days of the season" : "Last seven days", lm.acute7, "bar-mine") +
+    (enough ? bar("Usual week", lm.chronicWeekly, "bar-tan") +
+      '<p class="note">Usual week: the four weeks before, divided by four. Exposure, not risk.</p>'
+      : '<p class="note">Not enough weeks of games yet to call a usual week.</p>') + "</div>";
+}
 function participation(logs) {
   var teamDates = {}, byPlayer = {};
   logs.forEach(function (l) {
@@ -4146,7 +4127,8 @@ function participation(logs) {
   });
   return out;
 }
-function playerChartSvg(mine, measure) {
+/* end: the team's last game, so the dark bars are the week in weekHtml. */
+function playerChartSvg(mine, measure, end) {
   var W = window.innerWidth < 700 ? 380 : 760;
   var H = 260, padL = 36, padR = 10, padT = 22, padB = 30;
   var max = measure === "min" ? 48 : 100;
@@ -4158,7 +4140,6 @@ function playerChartSvg(mine, measure) {
     return s + (v - mean) * (v - mean); }, 0) / vals.length);
   function Y(v) { return padT + (max - Math.min(max, v)) / max * (H - padT - padB); }
   var bw = Math.max(2, (W - padL - padR) / Math.max(1, mine.length) - 2);
-  var lastMs = mine[mine.length - 1]._ms;
   var h = "";
   [0, max / 2, max].forEach(function (v) {
     h += '<line x1="' + padL + '" y1="' + Y(v) + '" x2="' + (W - padR) + '" y2="' +
@@ -4168,18 +4149,15 @@ function playerChartSvg(mine, measure) {
   var bandTop = Y(Math.min(max, mean + 0.5 * sd)), bandBot = Y(Math.max(0, mean - 0.5 * sd));
   h += '<rect x="' + padL + '" y="' + bandTop.toFixed(1) + '" width="' +
     (W - padL - padR) + '" height="' + Math.max(1, bandBot - bandTop).toFixed(1) +
-    '" class="chart-band"/>' +
-    '<text x="' + (W - padR) + '" y="' + (bandTop - 5).toFixed(1) +
-    '" text-anchor="end" class="svg-label">Usual range</text>';
+    '" class="chart-band"/>';
   mine.forEach(function (l, i) {
     var v = measure === "min" ? +l.minutes : l.load;
     if (v == null || !isFinite(v)) return;
     var x = padL + i / Math.max(1, mine.length) * (W - padL - padR);
-    var recent = l._ms > lastMs - 7 * 86400000;
+    var recent = l._ms > end - 7 * 86400000;
     var b2b = i > 0 && dayDiff(l._ms, mine[i - 1]._ms) === 1;
     var barLabel = fmtDate(l.game_date) + " " + (l.is_home ? "vs" : "at") + " " +
-      (l.opponent || "") + " · load " + fmt(l.load) + " · " + fmt(l.minutes) +
-      " minutes";
+      (l.opponent || "") + " · " + fmt(l.minutes) + " minutes · load " + fmt(l.load);
     h += '<rect x="' + x.toFixed(1) + '" y="' + Y(v).toFixed(1) + '" width="' +
       bw.toFixed(1) + '" height="' + Math.max(1, Y(0) - Y(v)).toFixed(1) +
       '" class="' + (recent ? "bar-dark" : "bar-mid") +
@@ -4203,19 +4181,19 @@ function playerChartSvg(mine, measure) {
     'aria-label="' + (measure === "min" ? "Minutes" : "Load") +
     ' per game. Dark bars are the last seven days, the band is the usual range, ' +
     'red dots mark second nights.">' + h + "</svg>" +
-    '<p class="note">Dark bars: last seven days. Band: mean plus and minus half a ' +
-    "standard deviation. Red dot: he played the day before. Tap a bar for the game.</p>";
+    '<p class="note">Dark bars: last seven days. Grey band: his usual range (the average, plus and minus half a ' +
+    "standard deviation). Red dot: he played the day before. Tap a bar for the game.</p>";
 }
 function renderPlayers(el) {
-  var rows = teamRows();
+  var rows = teamRows(), over = seasonOver(rows, todayIso());
+  var outTitle = over ? "Out at season end" : "Out now " + infoBtn("Injury report", "the injury report");
   el.innerHTML =
     '<div class="title-row">' + logoHtml(state.team, "badge-lg") +
     '<div class="title-main"><h1>' + esc(TEAM_NAME[state.team]) + " players</h1>" +
     '<p class="verdict" id="players-verdict">Checking who is available…</p></div></div>' +
     '<section class="card" id="players-availability"><h3>' +
-    (availabilityAnchor(rows, todayIso()).finished
-      ? "Out at season end" : "Out now") + "</h3>" +
-    '<p class="muted">Loading injury listings…</p></section>' +
+    outTitle + "</h3>" +
+    '<p class="muted">Loading the injury report…</p></section>' +
     '<div id="players-body"><div class="card"><p class="muted">Loading player game logs for ' +
     esc(TEAM_NAME[state.team]) + "…</p></div></div>";
   bindCommon(el);
@@ -4224,62 +4202,58 @@ function renderPlayers(el) {
     return seq === renderSeq && team === state.team &&
       season === state.season && state.view === "players";
   }
-  /* Out now means today, whatever game was open before this screen;
-     for a finished season it means the final regular-season date,
-     never this week's report. */
-  var avail = availabilityAnchor(rows, todayIso());
-  var injPromise = loadInjuries(team, avail.date)
-    .catch(function () { return null; });
-  var backPromise = loadBack();
-  /* Just back: with this team now, and not out again on the newest report. */
-  function backHere(back, data) {
-    if (!back) return null;
-    var out = (data ? data.current : []).map(function (g) { return playerKey(g.player); });
-    return back.players.filter(function (p) {
-      return p.team === team && out.indexOf(playerKey(p.player)) < 0; });
+  /* Out now is the newest report the team has sent, whatever game was open
+     before this screen. Null: the report did not load. */
+  var repPromise = loadReports(team).catch(function () { return null; }), backPromise = loadBack();
+  function newest() {
+    var reports = state.reports[season + "|" + team], found = reports && reportFor(reports);
+    return found && found.report;
   }
-  Promise.all([injPromise, backPromise]).then(function (res) {
-    var data = res[0], here = backHere(res[1], data);
-    var holder = $("players-availability");
-    if (!holder || !stillCurrent()) return;
-    if (!data) {
-      holder.innerHTML = "<h3>" + (avail.finished ? "Out at season end" : "Out now") +
-        "</h3><p class=\"empty-state\">Injury listings " +
-        'unavailable. <button type="button" class="link-btn" id="inj-retry">Try again</button></p>';
-      var b = $("inj-retry");
-      if (b) b.addEventListener("click", function () { renderScreen(); });
-      return;
-    }
-    holder.innerHTML = '<div class="injury-cols"><div><h3>' +
-      (avail.finished ? "Out at season end" : "Out now") + "</h3>" +
-      (data.current.length
-        ? '<ul class="injury-list">' + injuryRowsNow(data.current) + "</ul>"
-        : '<p class="muted">Nobody on the latest report.</p>') +
-      '<p class="note">Only players on the newest official report' +
-      (data.newest ? ", " + fmtDate(data.newest) : "") +
-      (avail.finished ? ", at the end of " + seasonLabel(season) : "") +
-      ". An empty list does not mean everyone is healthy." +
-      (data.current.some(function (x) {
-         return statusLabel(x.latest.status) === "Questionable"; })
-        ? " Questionable players count as half a player in difficulty." : "") +
-      "</p></div>" +
-      (here ? "<div><h3>Just back " + infoBtn("Just back", "just back") + "</h3>" +
-        (here.length ? '<ul class="injury-list">' + here.map(justBackHtml).join("") + "</ul>"
-          : '<p class="muted">No regular is just back from a short injury.</p>') +
-        '<p class="note">Regulars who missed up to a week with an injury in the last four weeks and are playing again. ' +
-        "Across the league, players in this spot picked up a longer injury twice as often as the rest: in 3 of every 100 games, " +
-        "against 1.5. That doesn’t tell you what will happen to any one player.</p></div>" : "") + "</div>" +
-      (data.recent.length ? '<details class="listed-month"><summary>Last 31 days, no longer on the report (' + data.recent.length + ')</summary><ul class="injury-list">' +
-        injuryRowsOver(data.recent) + "</ul></details>" : "");
-    bindCommon(holder);
-  });
+  function drawOut() {
+    backPromise.then(function (back) {
+      var holder = $("players-availability"), report = newest();
+      if (!holder || !stillCurrent()) return;
+      if (!report) {
+        holder.innerHTML = "<h3>" + outTitle + '</h3><p class="empty-state">' + (state.reports[season + "|" + team]
+          ? "There is no injury report yet this season."
+          : 'The injury report did not load. <button type="button" class="link-btn" id="inj-retry">Try again</button>') + "</p>";
+        if ($("inj-retry")) $("inj-retry").addEventListener("click", function () { renderScreen(); });
+        bindCommon(holder); showVerdict();
+        return;
+      }
+      var row = rows.filter(function (r) { return r.game_date_local === report.date; })[0], here = backHere(back, report);
+      holder.innerHTML = '<div class="injury-cols"><div><h3>' + outTitle + "</h3>" +
+        reportHtml(team, state.reports[season + "|" + team], report, back && back.movedTo) +
+        '<p class="note">' + (over ? "From the last official report of " + seasonLabel(season)
+          : "From the official report of " + madeLabel(report.report_time)) + ", for the game " +
+        (row.is_home ? "against " : "at ") + esc(shortName(row.opponent)) + " on " + fmtDate(report.date) + ".</p></div>" +
+        (here ? "<div><h3>Just back " + infoBtn("Just back", "just back") + "</h3>" +
+          (here.length ? '<ul class="injury-list">' + here.map(justBackHtml).join("") + "</ul>"
+            : '<p class="muted">No regular is just back from a short injury.</p>') +
+          '<p class="note">Regulars who missed up to a week with an injury in the last four weeks and are playing again. ' +
+          "Across the league, players in this spot picked up a longer injury twice as often as the rest: in 3 of every 100 games, " +
+          "against 1.5. That doesn’t tell you what will happen to any one player.</p></div>" : "") + "</div>";
+      bindCommon(holder);
+      showVerdict();
+    });
+  }
+  /* Just back: with this team now, and not out again on the newest report. */
+  function backHere(back, report) {
+    if (!back) return null;
+    var out = report ? listedPlayers(report).filter(function (p) { return p.status === "Out"; }).map(playerId) : [];
+    return back.players.filter(function (p) { return p.team === team && out.indexOf(playerId(p)) < 0; });
+  }
   function showVerdict() {
-    Promise.all([injPromise, backPromise]).then(function (res) {
-      var v = $("players-verdict"), here = backHere(res[1], res[0]);
-      if (v && stillCurrent()) v.textContent = playersVerdict({ outCount: res[0] ? res[0].current.length : 0,
+    backPromise.then(function (back) {
+      var v = $("players-verdict"), report = newest(), here = backHere(back, report);
+      if (!v || !stillCurrent()) return;
+      var listed = report ? listedPlayers(report) : [], out = listed.filter(function (p) { return p.status === "Out"; }).length;
+      v.textContent = playersVerdict({ out: report ? out : null,
+        doubt: listed.filter(function (p) { return OUT_WEIGHT[p.status]; }).length - out,
         back: here && here.map(function (p) { return p.player; }) });
     });
   }
+  repPromise.then(function () { drawOut(); refreshReports([team], drawOut); });
   Promise.all([loadLogs(team), backPromise]).then(function (loaded) {
     var logs = loaded[0], movedTo = (loaded[1] && loaded[1].movedTo) || {};
     /* Played here this season, plays for another team now. */
@@ -4290,7 +4264,6 @@ function renderPlayers(el) {
       body.innerHTML = '<div class="card"><p class="empty-state">No player logs have ' +
         "been published for " + esc(TEAM_NAME[team]) + " in " +
         seasonLabel(season) + " yet.</p></div>";
-      showVerdict();
       return;
     }
     var players = [], seen = {};
@@ -4320,19 +4293,18 @@ function renderPlayers(el) {
     var me = seen[state.player];
     var playedAll = mineAll.filter(function (l) { return +l.minutes > 0; });
 
-    showVerdict();
-
     /* who is carrying more */
+    var byMinutes = state.measure === "min", perGame = byMinutes ? "minutes" : "load";
     var roster = players.filter(function (p) { return !gone(p); }).map(function (p) {
       var k = p.player_id || p.player;
       var list = logs.filter(function (l) {
         return (l.player_id || l.player) === k && +l.minutes > 0;
       }).sort(function (a, b) { return a._ms - b._ms; });
       var half = Math.max(1, Math.floor(list.length / 2));
-      function avgLoad(a) {
-        return a.length ? a.reduce(function (s, l) { return s + (l.load || 0); }, 0) / a.length : 0;
+      function mean(a) {
+        return a.length ? a.reduce(function (s, l) { return s + (+l[perGame] || 0); }, 0) / a.length : 0;
       }
-      var change = avgLoad(list.slice(half)) - avgLoad(list.slice(0, half));
+      var change = mean(list.slice(half)) - mean(list.slice(0, half));
       var mins = list.slice(-12).map(function (l) { return +l.minutes || 0; });
       var mx = Math.max.apply(null, mins.concat([1]));
       var pts = mins.map(function (v, i) {
@@ -4344,10 +4316,10 @@ function renderPlayers(el) {
     }).filter(function (r) { return r.games >= 10; })
       .sort(function (a, b) { return b.change - a.change; });
     var rosterHtml = '<section class="card roster-card"><h3>Who is carrying more</h3>' +
-      '<p class="note">Average load, second half of their games against the first. ' +
-      "Tap a name to open that player.</p>" +
+      '<p class="note">' + (byMinutes ? "Minutes a game" : "Average load") +
+      ", second half of their games against the first. Tap a name to open that player.</p>" +
       '<div class="roster-head"><span>Player</span><span>Games</span>' +
-      "<span>Minutes, last 12</span><span>Load</span></div>" +
+      "<span>Minutes, last 12</span><span>" + (byMinutes ? "Minutes" : "Load") + "</span></div>" +
       roster.map(function (r) {
         return '<button type="button" class="roster-row' +
           (r.key === state.player ? " active" : "") + '" data-roster-player="' +
@@ -4381,7 +4353,7 @@ function renderPlayers(el) {
       return lastN.reduce(function (s, l, i) {
         return s + (i === 0 ? 0 : (+l[field] || 0)); }, 0);
     }
-    var td = travelDirection(rows);
+    var td = travelDirection(rows.filter(function (r) { return r.outcome; })), nights = lateFinishes(rows);
     var part = participation(logs)[state.player];
     var facts = [
       ["Minutes", fmtInt(totalMinsN) + (playedN.length ?
@@ -4398,7 +4370,7 @@ function renderPlayers(el) {
       ["Net time zone shift", td.netShift === 0 ? "None"
         : Math.abs(td.netShift) + (Math.abs(td.netShift) === 1 ? " hour " : " hours ") +
           (td.netShift > 0 ? "east" : "west")],
-      ["Late finishes", td.lateSleepGames + " of " + td.sleepGames]
+      ["Sleep from 02:00 or later", nights.late + " of " + nights.nights + " nights"]
     ];
     var panelHtml = '<section class="card player-panel">' +
       '<div class="player-head"><span class="headshot-wrap"><span class="initials">' +
@@ -4421,20 +4393,9 @@ function renderPlayers(el) {
       }).join("") + "</select></div>" +
       (gone(me) ? '<p class="note player-gone">Now with ' + esc(shortName(gone(me))) + ". These are his games for " +
         esc(shortName(team)) + ".</p>" : "") +
-      '<div class="week-meter"><div class="week-figures"><span><strong>' + lm.acute7 +
-      ' min</strong><small>last seven days</small></span><span class="week-usual"><strong>' +
-      lm.chronicWeekly + ' min</strong><small>usual week</small></span></div>' +
-      (spanWeeks < 5
-        ? '<p class="note">Not enough weeks of games yet to call a usual week.</p>'
-        : '<div class="meter" role="img" aria-label="Week against usual: ' +
-          fmt(lm.acuteChronic, 2) + ' times"><i class="meter-mark" style="left:50%"></i>' +
-          '<i class="meter-dot" style="left:' +
-          Math.min(100, (lm.acuteChronic || 0) / 2 * 100) + '%"></i></div>' +
-          '<p class="note">' + fmt(lm.acuteChronic, 2) +
-          " times his usual week. Exposure, not risk.</p>") +
-      "</div>" +
+      weekHtml(lm, spanWeeks >= 5, over) +
       '<div class="player-tools">' +
-      segHtml("measure", [["load","Load"],["min","Minutes"]], state.measure) +
+      segHtml("measure", [["min","Minutes"],["load","Load"]], state.measure) +
       '<span class="lastn"><label for="lastn">Last</label>' +
       '<input type="number" id="lastn" min="1" max="200" value="' + state.lastN + '">' +
       "<span>games</span>" +
@@ -4443,7 +4404,7 @@ function renderPlayers(el) {
           '" data-lastn="' + n + '">' + n + "</button>"; }).join("") +
       '<button type="button" class="chip' + (state.lastN >= 82 ? " active" : "") +
       '" data-lastn="82">All</button></span></div>' +
-      playerChartSvg(lastN, state.measure) +
+      playerChartSvg(lastN, state.measure, lm.end) +
       '<div class="facts">' + facts.map(function (f) {
         return '<div class="fact"><span>' + esc(f[0]) + "</span><strong>" +
           esc(f[1]) + "</strong></div>";
@@ -4455,8 +4416,8 @@ function renderPlayers(el) {
     var byPD = {};
     logs.forEach(function (l) { byPD[(l.player_id || l.player) + "|" + l.game_date] = l; });
     var heatHtml = '<section class="card"><div class="block-head"><h3>Whole roster, ' +
-      'game by game</h3><span class="note">Light load <i class="heat-key"></i> heavy</span></div>' +
-      '<p class="note">Load in each of ' + esc(shortName(state.team)) +
+      'game by game</h3><span class="note">' + (byMinutes ? 'Few minutes <i class="heat-key"></i> many' : 'Light load <i class="heat-key"></i> heavy') + "</span></div>" +
+      '<p class="note">' + (byMinutes ? "Minutes" : "Load") + " in each of " + esc(shortName(state.team)) +
       "'s games. Pale means he did not play. Tap a name to open that player.</p>" +
       '<div class="heatmap-wrap"><table class="heat"><tbody>' +
       players.map(function (p) {
@@ -4465,10 +4426,9 @@ function renderPlayers(el) {
           esc(k) + '">' + esc(p.player) + "</button>" + (gone(p) ? "<small>now " + esc(gone(p)) + "</small>" : "") + "</th>" + dates.map(function (d) {
             var l = byPD[k + "|" + d];
             if (!l || l.load == null || !(+l.minutes > 0)) return "<td></td>";
-            return '<td title="' + esc(p.player + " " + fmtDate(d) + " · load " +
-              fmt(l.load) + " · " + fmt(l.minutes) + " min") +
+            return '<td title="' + esc(p.player + " " + fmtDate(d) + " · " + fmt(l.minutes) + " min · load " + fmt(l.load)) +
               '" style="background:rgba(94,72,38,' +
-              (0.08 + l.load / 115).toFixed(2) + ')"></td>';
+              (0.08 + (byMinutes ? Math.min(48, l.minutes) / 55 : l.load / 115)).toFixed(2) + ')"></td>';
           }).join("") + "</tr>";
       }).join("") + "</tbody></table></div>" +
       (dates.length ? '<p class="note">' + fmtDate(dates[0]) + " to " +
@@ -4503,39 +4463,29 @@ function renderPlayers(el) {
       syncURL(); renderScreen();
     });
 
-    /* back from injury: season listings, only when he has played
-       since. Cached, so player/Last N changes do not refetch. */
-    loadSeasonInjuryEvents(team, season).then(function (ev) {
+    /* Back from injury: his last absence with an injury, once he plays again.
+       A night off to manage an old one is not a return. */
+    repPromise.then(function (reports) {
       var holder = $("back-from-injury");
       if (!holder || !stillCurrent()) return;
-      var mineEv = ev.filter(function (e) {
-        return playerKey(e.player) === playerKey(me.player);
-      }).sort(function (a, b) {
-        return String(a.last_seen || a.date).localeCompare(String(b.last_seen || b.date));
-      });
-      if (!mineEv.length) { holder.innerHTML = ""; return; }
-      var lastEv = mineEv[mineEv.length - 1];
-      var ret = parseDate(lastEv.last_seen || lastEv.date);
-      if (!ret) { holder.innerHTML = ""; return; }
-      var after = playedAll.filter(function (l) {
-        return l._ms >= ret && l._ms < ret + 14 * 86400000; });
-      var playedSince = playedAll.some(function (l) { return l._ms >= ret; });
-      if (!playedSince) { holder.innerHTML = ""; return; }
-      var rr = returnRamp(mineAll, ret);
-      var mx = Math.max(rr.baselineMpg || 0,
-        Math.max.apply(null, after.map(function (l) { return +l.minutes; }).concat([1])));
+      var a = absences(reports || []).filter(function (x) {
+        return playerId(x) === playerId(me) && x.type === "injury" && !/manage|illness/i.test(x.reason); }).pop();
+      var after = a ? playedAll.filter(function (l) { return l.game_date > a.last; }) : [];
+      if (!after.length) return;
+      var rr = returnRamp(mineAll, after[0]._ms), first = after.filter(function (l) {
+        return l._ms < after[0]._ms + 14 * 86400000; });
+      var mx = Math.max.apply(null, first.map(function (l) { return +l.minutes; }).concat([rr.baselineMpg || 0, 1]));
       holder.innerHTML = '<div class="back-box"><h4>Back from injury</h4>' +
-        '<p class="note">Last listed ' + fmtDate(lastEv.last_seen || lastEv.date) +
-        ". In the next 14 days he played " + rr.games14 + " games, " + rr.minutes14 +
-        " minutes, " + fmt(rr.mpg14, 1) + " a game against " + fmt(rr.baselineMpg, 1) +
-        ' before.</p><div class="ramp-bars">' +
-        after.map(function (l) {
+        '<p class="note">' + esc(a.reason) + ": out for " + gamesWord(a.games) + ", " + dayMonth(a.first) +
+        (a.last !== a.first ? " to " + dayMonth(a.last) : "") + ". In his first 14 days back he played " + gamesWord(rr.games14) +
+        ", " + fmt(rr.mpg14, 1) + " minutes a game" + (rr.baselineMpg == null ? "" : " against " + fmt(rr.baselineMpg, 1) + " before") +
+        '.</p><div class="ramp-bars">' + first.map(function (l) {
           return '<span class="ramp-bar" title="' + esc(fmtDate(l.game_date) + " · " +
             fmt(l.minutes) + " min") + '"><i style="height:' +
-            Math.round(56 * (+l.minutes) / Math.max(1, mx)) + 'px"></i><small>' +
+            Math.round(56 * (+l.minutes) / mx) + 'px"></i><small>' +
             fmt(l.minutes) + "</small></span>";
         }).join("") + "</div></div>";
-    }).catch(function () {});
+    });
   }).catch(function (e) {
     var body = $("players-body");
     if (!stillCurrent()) return;
@@ -4814,7 +4764,7 @@ function leagueTravelHtml() {
     "not real flight plans.</p></div>";
   return '<section class="card"><div class="travel-grid">' + list + map + "</div></section>";
 }
-var plState = { search: "", metric: "Total load", team: "All", month: "All",
+var plState = { search: "", metric: "Last 7 days", team: "All", month: "All",
   week: "All", limit: 20 };
 function leagueLoadsHtml() {
   return '<section class="card" id="league-loads"><p class="muted" id="pl-status">' +
@@ -4864,8 +4814,8 @@ function loadLeagueLoads() {
     TEAMS.forEach(function (t) {
       partByTeam[t[0]] = participation(logsFor(t[0], season) || []);
     });
-    var metrics = ["Total load","Average load","Total minutes","Average minutes",
-      "Games","Back-to-backs","Participation","Last 7 days"];
+    var metrics = ["Last 7 days","More than usual","Total minutes","Average minutes",
+      "Total load","Average load","Games","Back-to-backs","Participation"];
     var failedNote = failed.length
       ? '<p class="note pl-failed" role="alert">Player data did not load for ' +
         esc(failed.map(function (tri) { return TEAM_NAME[tri]; }).join(", ")) +
@@ -4917,6 +4867,15 @@ function loadLeagueLoads() {
         var k = l.team + "|" + (l.player_id || l.player);
         (groups[k] = groups[k] || []).push(l);
       });
+      /* The last seven days of the games shown, the same dates for everyone. */
+      var end = filtered.reduce(function (a, l) { return Math.max(a, l._ms); }, 0), DAY = 86400000;
+      function minsIn(list, from, to) {
+        return list.reduce(function (s, l) {
+          return s + (l._ms > end - from * DAY && l._ms <= end - to * DAY ? +l.minutes || 0 : 0); }, 0);
+      }
+      var days = [6,5,4,3,2,1,0].map(function (n) { return end - n * DAY; });
+      var teamDays = {};
+      all.forEach(function (l) { teamDays[l.team + l._ms] = true; });
       var rows = Object.keys(groups).map(function (k) {
         var list = groups[k].sort(function (a, b) { return a._ms - b._ms; });
         var first = list[0];
@@ -4924,7 +4883,7 @@ function loadLeagueLoads() {
         var totalLoad = list.reduce(function (s, l) { return s + (l.load || 0); }, 0);
         var b2b = list.filter(function (l, i) {
           return i > 0 && dayDiff(l._ms, list[i - 1]._ms) === 1; }).length;
-        var lastMs = list[list.length - 1]._ms;
+        var last7 = Math.round(minsIn(list, 7, 0)), usual = Math.round(minsIn(list, 35, 7) / 4);
         return { photo: first.headshot_url, player: first.player, tri: first.team,
           totalLoad: Math.round(totalLoad * 10) / 10,
           avgLoad: Math.round(totalLoad / list.length * 10) / 10,
@@ -4932,26 +4891,23 @@ function loadLeagueLoads() {
           avgMins: Math.round(totalMins / list.length * 10) / 10,
           games: list.length, b2b: b2b,
           participation: (partByTeam[first.team] || {})[first.player_id || first.player] || 0,
-          last7: Math.round(list.filter(function (l) {
-            return l._ms > lastMs - 7 * 86400000;
-          }).reduce(function (s, l) { return s + (+l.minutes || 0); }, 0)) };
+          last7: last7, usual: usual, more: last7 - usual,
+          nights: days.map(function (ms) {
+            var i = list.findIndex(function (l) { return l._ms === ms; });
+            return { mins: i < 0 ? 0 : Math.round(+list[i].minutes || 0),
+              tired: i > 0 && dayDiff(ms, list[i - 1]._ms) === 1,
+              missed: i < 0 && !!teamDays[first.team + ms] };
+          }) };
       });
       var metricKey = { "Total load":"totalLoad", "Average load":"avgLoad",
         "Total minutes":"totalMins", "Average minutes":"avgMins", "Games":"games",
         "Back-to-backs":"b2b", "Participation":"participation",
-        "Last 7 days":"last7" }[plState.metric];
+        "Last 7 days":"last7", "More than usual":"more" }[plState.metric];
       rows.sort(function (a, b) { return (b[metricKey] || 0) - (a[metricKey] || 0); });
-      if (rows.length && plState.metric === "Total load" && !plState.search) {
-        var sEl = $("league-sentence");
-        if (sEl && rows[1])
-          sEl.textContent = rows[0].player + " leads " +
-            (failed.length
-              ? "the " + (30 - failed.length) + " teams that loaded"
-              : "the league") +
-            " in total load, ahead of " +
-            (rows[1].tri === rows[0].tri ? "his " + shortName(rows[0].tri) +
-              " team-mate " : "") + rows[1].player + ".";
-      }
+      if (rows[0] && plState.metric === "Last 7 days" && $("league-sentence"))
+        $("league-sentence").textContent = rows[0].player + " (" + shortName(rows[0].tri) + ") played the most in the last seven days" +
+          (failed.length ? " of the " + (30 - failed.length) + " teams that loaded" : "") + ": " + rows[0].last7 + " minutes, against a usual week of " +
+          rows[0].usual + ".";
       var q = plState.search.toLowerCase();
       if (q) rows = rows.filter(function (r) {
         return r.player.toLowerCase().indexOf(q) >= 0 ||
@@ -4964,27 +4920,51 @@ function loadLeagueLoads() {
           "or widen the filters.</p>";
         return;
       }
-      var maxLoad = Math.max.apply(null, rows.map(function (r) {
-        return r.totalLoad; }).concat([1]));
-      table.innerHTML =
-        '<div class="pl-head"><span>Rank</span><span>Player</span><span>Total load</span>' +
-        "<span>Load a game</span><span>Minutes</span><span>Games</span>" +
-        "<span>Back-to-backs</span><span>Last 7 days</span></div>" +
+      /* His last seven days, night by night. The days are the same for everyone,
+         so the columns line up from one player to the next. */
+      var tall = Math.max.apply(null, rows.map(function (r) {
+        return Math.max.apply(null, r.nights.map(function (n) { return n.mins; })); }).concat([40]));
+      function shown(r) {
+        var v = r[metricKey] || 0;
+        return plState.metric === "More than usual" ? signed(v) + " min"
+          : /minutes|days/.test(plState.metric) ? fmtInt(v) + " min"
+          : plState.metric === "Participation" ? v + "%" : /load/.test(plState.metric) ? fmt(v, 1) : fmtInt(v);
+      }
+      function against(r) {
+        return plState.metric === "Last 7 days" ? "usual week " + r.usual
+          : plState.metric === "More than usual" ? r.last7 + ", usual " + r.usual : r.last7 + " in 7 days";
+      }
+      function strip(r) {
+        return '<span class="pl-nights" role="img" aria-label="' + esc(r.nights.map(function (n, i) {
+          return n.mins ? fmtDate(new Date(days[i]).toISOString().slice(0, 10)) + ": " + n.mins + " minutes" +
+            (n.tired ? ", second night of a back-to-back" : "") : ""; }).filter(Boolean).join(". ") || "No games in these seven days") + '">' +
+          r.nights.map(function (n) {
+            return "<span>" + (n.mins ? "<b>" + n.mins + '</b><i class="' + (n.tired ? "bar-mine" : "bar-tan") +
+              '" style="height:' + (30 * n.mins / tall).toFixed(1) + 'px"></i>'
+              : n.missed ? '<i class="pl-missed"></i>' : "") + "</span>";
+          }).join("") + "</span>";
+      }
+      table.innerHTML = '<p class="chart-key pl-key"><span><i class="bar-tan"></i>Minutes that night</span>' +
+        '<span><i class="bar-mine"></i>Second night of a back-to-back</span>' +
+        (rows.some(function (r) { return r.nights.some(function (n) { return n.missed; }); })
+          ? '<span><i class="pl-missed"></i>His team played, he did not</span>' : "") + "</p>" +
+        '<div class="pl-head"><span>Rank</span><span>Player</span><span>' + esc(plState.metric) + "</span>" +
+        '<span class="pl-nights pl-days">' + days.map(function (ms) {
+          var d = new Date(ms); return "<span>" + "SMTWTFS"[d.getUTCDay()] + "<b>" + d.getUTCDate() + "</b></span>"; }).join("") + "</span>" +
+        "<span>Minutes a game</span><span>Load a game</span><span>Games</span><span>Back-to-backs</span></div>" +
         rows.map(function (r, i) {
           return '<div class="pl-row' + (r.tri === state.team ? " row-chosen" : "") +
             '"><span>' + (i + 1) + '</span><span class="pl-player">' +
             (r.photo ? '<img class="headshot-sm" src="' + esc(r.photo) +
               '" alt="" loading="lazy" onerror="this.remove()">' : "") +
             "<span><strong>" + esc(r.player) + "</strong><small>" +
-            esc(shortName(r.tri)) + ", " + r.participation + "% of games</small></span></span>" +
-            '<span class="pl-load"><strong>' + fmt(r.totalLoad, 1) + '</strong>' +
-            '<i style="width:' + Math.round(100 * r.totalLoad / maxLoad) + '%"></i></span>' +
-            "<span>" + fmt(r.avgLoad, 1) + "</span><span><strong>" + fmtInt(r.totalMins) +
-            "</strong><small>" + fmt(r.avgMins, 1) + " a game</small></span><span>" +
-            r.games + "</span><span>" + r.b2b + "</span><span>" + r.last7 + " min</span></div>";
+            esc(shortName(r.tri)) + '<span class="pl-share">, ' + r.participation + "% of games</span></small></span></span>" +
+            '<span class="pl-value"><strong>' + shown(r) + "</strong><small>" + against(r) + "</small></span>" + strip(r) +
+            "<span>" + fmt(r.avgMins, 1) + "</span><span>" + fmt(r.avgLoad, 1) +
+            "</span><span>" + r.games + "</span><span>" + r.b2b + "</span></div>";
         }).join("") +
-        '<p class="note">Load combines minutes with how little rest the player had. ' +
-        "Bars start at zero.</p>";
+        '<p class="note">' + "Usual week: the four weeks before, divided by four. The last seven days end on " + fmtDate(new Date(end).toISOString().slice(0, 10)) +
+        ". Load combines minutes with how little rest the player had.</p>";
     }
     $("pl-search").addEventListener("input", function (e) {
       plState.search = e.target.value; draw();

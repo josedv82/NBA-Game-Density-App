@@ -32,6 +32,9 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   adding to 100, and SHAP arrows in plain words, highest first, showing what
   pushed the model each way. The five longest show, a button brings in the
   other seven, and selecting an arrow gives the name and number in the model.
+  A switch swaps the arrows for Step by step: the chance after each of the
+  model's 250 steps as a line of dots. Drag along it to read the questions
+  behind a dot and this game's answers.
   On nights when only one team is tired, one line says what that is worth
   between two teams like these. Under 700 px the win chance and who is out
   come before the comparison. The tip-off is shown in the arena's time and
@@ -178,6 +181,12 @@ its track record. It is shown only for each team's next game and for
 games already played, because form, strength and injuries change after
 every game. It uses the players listed Out, and the card says which report
 that was; once a game starts its prediction is frozen.
+**Step by step** walks one game through the model in the browser
+(`walkSteps`). `steps-<season>.json` from the same repo holds the 250 trees
+and each game's 45 inputs. It is loaded only when someone opens the switch,
+and `?win=steps` in the address opens it. `stepWords` turns a limit in the
+model into a question. If the steps do not end at the win chance on the card,
+they are not shown.
 Difficulty stays on every game, because it covers them all; win chance
 replaces it only on the Team screen's dark next-game card. One naming
 trap: the model's Elo carries over from last season, while the Elo in
@@ -200,8 +209,8 @@ player who is out shows no minutes. It is exposure, not risk.
 
 Schedule, player game logs and injury reports come from
 [airball_api](https://airball-api.onrender.com). Win chance comes from
-the model repo's published files (`win-chance-<season>.json` and
-`model-card.json`), updated seven times a day in season; if that file
+the model repo's published files (`win-chance-<season>.json`,
+`steps-<season>.json` and `model-card.json`), updated seven times a day in season; if that file
 fails to load, the rest of the page still works.
 
 The app opens from files saved next to it in `web/data/`, not from the
@@ -238,7 +247,7 @@ rolling average, player load, the injury reports (who is out, for how
 long, a list that has not been sent yet, a newer version), the Cup final staying in rest and density but out of the totals,
 the Next stretch sums, pinch points, earliest sleep, next road trip and
 game picker groups, win chance showing for the next game only and the
-model-Elo arrow labels, the verdict sentences on
+model-Elo arrow labels, the steps and their questions, the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
 2026 (`tests/fixture-2026-12-24.json`). Those figures use the Classic

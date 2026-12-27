@@ -1050,6 +1050,159 @@ function plainFactor(name, v, H, A) {
   if (!F[1]) return [F[0], "the two together"];
   return v == null ? [F[0], "not known"] : F[1]();
 }
+/* ---------- Step by step (pure, tested) ---------- */
+/* One game walked through the model. file is steps-<season>.json, made by
+   generate_predictions.py in the model's repo: 250 small trees, each of them
+   one or two questions. Returns null when the file has no steps for this game, else
+   start: the home team's chance before the first question, and
+   steps: [{ chance, asked: [{ key, limit, value, below }] }] */
+function walkSteps(file, factors, id) {
+  var game = file && file.games && file.games[id];
+  if (!game) return null;
+  var model = file.models[game[0]], values = game[1], sum = model.start;
+  function chance() { return 1 / (1 + Math.exp(-sum)); }
+  var out = { start: chance(), steps: [] };
+  model.trees.forEach(function (node) {
+    var asked = [];
+    while (Array.isArray(node)) {
+      var v = values[node[0]], below = v == null ? !!node[2] : v < node[1];
+      asked.push({ key: factors[node[0]][0], limit: node[1], value: v, below: below });
+      node = below ? node[3] : node[4];
+    }
+    sum += node;
+    out.steps.push({ chance: chance(), asked: asked });
+  });
+  return out;
+}
+/* The fewest decimals at which the limit and the value still show which of
+   the two is larger, so that a "No" never stands next to "15 or more, 15". */
+function roundPair(limit, value, dp) {
+  for (var d = dp || 0; d < 5; d++) {
+    var l = +limit.toFixed(d), v = +(+value).toFixed(d);
+    if ((value < limit) === (v < l)) return [l, v, d];
+  }
+  return [limit, value, 5];
+}
+/* A question of the model in plain words, for home team H and away team A.
+   Returns { q: the question, yes: true, false or null when not known yet,
+   fact: what is true of this game }. */
+function stepWords(ask, H, A) {
+  var key = ask.key.replace(/ \((model|incl\. home advantage)\)$/, "");
+  var T = ask.limit, known = ask.value != null, v = known ? ask.value : 0, below = ask.below;
+  function out(q, yes, fact) { return { q: q, yes: known ? yes : null, fact: known ? fact || "" : "Not known yet" }; }
+  function n(x, d) { return Math.abs(x).toLocaleString("en-GB", { minimumFractionDigits: d, maximumFractionDigits: d }); }
+  function many(x, d, one, more) { return n(x, d) + " " + (n(x, d) === "1" ? one : more); }
+  /* one team's own number. unit(x, decimals) writes it */
+  function own(before, after, unit, scale, dp, fact) {
+    var p = roundPair(T * scale, v * scale, dp);
+    return out(before + unit(p[0], p[2]) + " or more" + after + "?", !below, fact || unit(p[1], p[2]));
+  }
+  /* a difference. P is ahead when it is above zero, N when it is below */
+  function gap(P, N, verb, unit, end, scale, dp, level) {
+    var p = roundPair(T * scale, v * scale, dp), size = unit(p[1], p[2]);
+    var fact = Math.abs(p[1]) < 1e-9 ? "The same" : (v > 0 ? P : N) + " by " + size;
+    if (Math.abs(T) < 1e-6) return out(level, !below, fact);
+    if (T > 0) return out(verb(P) + " at least " + unit(p[0], p[2]) + end + "?", !below, fact);
+    return out(verb(N) + " over " + unit(p[0], p[2]) + end + "?", below, fact);
+  }
+  /* two things multiplied: above zero when they point to the same team */
+  function pair(same, opposite) {
+    var up = T > 1e-6, yes = up ? !below : below, right = up ? v > 0 : v < 0;
+    return out(up ? same : opposite, yes, yes ? "" : right ? "Only a little" : Math.abs(v) < 1e-6 ? "No difference" : "The opposite");
+  }
+  function flag(q) { return out(q, !below, ""); }
+  function streak(x) { return Math.abs(x) < 0.5 ? "No run" : (x > 0 ? "Won " : "Lost ") + (Math.abs(x) < 1.5 ? "the last one" : "the last " + Math.round(Math.abs(x))); }
+  function plain(x, d) { return n(x, d); }
+  function pct(x, d) { return n(x, d) + "%"; }
+  function km(x, d) { return n(x, d) + " km"; }
+  function metres(x, d) { return n(x, d) + " m"; }
+  function mins(x, d) { return n(x, d) + " min"; }
+  function days(x, d) { return many(x, d, "day", "days"); }
+  function games(x, d) { return many(x, d, "game", "games"); }
+  function points(x, d) { return many(x, d, "point", "points"); }
+  function hours(x, d) { return many(x, d, "hour", "hours"); }
+  function players(x, d) { return many(x, d, "player", "players"); }
+  function does(words) { return function (t) { return "Did " + t + " " + words; }; }
+  function has(words) { return function (t) { return "Has " + t + " " + words; }; }
+
+  var home = /^Home/.test(key), X = home ? H : A;
+  function rest() {
+    var fact = v < 0.5 ? "Played the day before" : days(v, 0) + " off";
+    return T <= 1 ? out("Did " + X + " have a day off before this?", !below, fact) : own("Did " + X + " have ", " off", days, 1, 0, fact);
+  }
+  function climb() {
+    var fact = Math.abs(v) < 0.0005 ? "No change" : metres(v * 1000, 0) + (v > 0 ? " up" : " down"), p = roundPair(T * 1000, v * 1000, 0);
+    return T > 0 ? out("Did " + X + " go up " + metres(p[0], p[2]) + " or more to get here?", !below, fact)
+      : out("Did " + X + " come down over " + metres(p[0], p[2]) + " to get here?", below, fact);
+  }
+  function zone() {
+    var fact = Math.abs(v) < 0.25 ? "Same time zone" : hours(v, v % 1 ? 1 : 0) + (v > 0 ? " east" : " west");
+    if (Math.abs(T) < 1e-6) return out("Did " + X + " fly west to get here?", below, fact);
+    return T > 0 ? out("Did " + X + " cross " + n(T, T % 1 ? 1 : 0) + " or more time zones going east?", !below, fact)
+      : out("Did " + X + " cross over " + n(T, T % 1 ? 1 : 0) + " going west?", below, fact);
+  }
+  function run() {
+    return T > 0 ? out("Has " + X + " won " + n(Math.ceil(T), 0) + " or more in a row?", !below, streak(v))
+      : out("Has " + X + " lost over " + n(T, 0) + " in a row?", below, streak(v));
+  }
+  function record() { return own("Has " + X + " won ", " of its games", pct, 100, 0); }
+  function strength() { return own("Is " + possessive(X) + " Elo ", "", plain, 1, 0); }
+  function trip() { return own("Did " + X + " travel ", " to get here", km, 1000, 0, v < 0.0005 ? "No travel" : null); }
+  function outs() { return own("Are " + possessive(X) + " absences worth ", " a game", mins, 1, 0, v < 0.05 ? "Nobody out" : null); }
+  function played(d) { return gap(H, A, has("played"), function (x, k) { return n(x, k); }, " more in " + d + " days", 1, 0, "Has " + H + " played as many games in " + d + " days, or more?"); }
+  function travelled(d) { return gap(H, A, has("travelled"), km, " more in " + d + " days", 1000, 0, "Has " + H + " travelled as far in " + d + " days, or further?"); }
+
+  var W = {
+    "Rest advantage (days)": function () { return gap(H, A, has("had"), days, " more rest", 1, 0, "Has " + H + " had as much rest, or more?"); },
+    "Home rest (days)": rest, "Away rest (days)": rest,
+    "Home back-to-back": function () { return flag("Did " + H + " play the day before?"); },
+    "Away back-to-back": function () { return flag("Did " + A + " play the day before?"); },
+    "Home travel into game (1,000 km)": trip, "Away travel into game (1,000 km)": trip,
+    "Travel advantage (1,000 km)": function () { return gap(A, H, does("travel"), km, " further", 1000, 0, "Did " + A + " travel as far, or further?"); },
+    "Home time-zone change (hrs)": zone, "Away time-zone change (hrs)": zone,
+    "Time-zone advantage (hrs)": function () { return gap(H, A, has("got"), hours, " less time change", 1, 0, "Has " + H + " got as little time change, or less?"); },
+    "Games previous 7 days, difference": function () { return played(7); },
+    "Games previous 14 days, difference": function () { return played(14); },
+    "Back-to-backs previous 14 days, difference": function () { return gap(H, A, has("had"), function (x, k) { return many(x, k, "back-to-back", "back-to-backs"); }, " more in 14 days", 1, 0, "Has " + H + " had as many back-to-backs in 14 days, or more?"); },
+    "Travel previous 7 days, difference (1,000 km)": function () { return travelled(7); },
+    "Travel previous 14 days, difference (1,000 km)": function () { return travelled(14); },
+    "Home 3-in-4": function () { return flag("Is this " + possessive(H) + " third game in four days?"); },
+    "Away 3-in-4": function () { return flag("Is this " + possessive(A) + " third game in four days?"); },
+    "Home 4-in-6": function () { return flag("Is this " + possessive(H) + " fourth game in six days?"); },
+    "Away 4-in-6": function () { return flag("Is this " + possessive(A) + " fourth game in six days?"); },
+    "Venue elevation (1,000 m)": function () { return own("Is the arena ", " above sea level", metres, 1000, 0); },
+    "Home elevation change (1,000 m)": climb, "Away elevation change (1,000 m)": climb,
+    "High-altitude venue": function () { return flag("Is the arena at high altitude?"); },
+    "Neutral site": function () { return flag("Is it a neutral arena?"); },
+    "Home win % before": record, "Away win % before": record,
+    "Win % difference": function () { return gap(H, A, has("won"), pct, " more of its games", 100, 0, "Has " + H + " won as many of its games, or more?"); },
+    "Home streak": run, "Away streak": run,
+    "Streak difference": function () { return gap(H, A, function (t) { return "Is " + possessive(t) + " run"; }, games, " better", 1, 0, "Is " + possessive(H) + " run as good, or better?"); },
+    "Last-10 win % difference": function () { return gap(H, A, has("won"), pct, " more of its last ten", 100, 0, "Has " + H + " won as many of its last ten, or more?"); },
+    "Scoring margin difference": function () { return gap(H, A, function (t) { return "Is " + possessive(t) + " scoring margin"; }, points, " better", 1, 1, "Is " + possessive(H) + " scoring margin as good, or better?"); },
+    "Home Elo": strength, "Away Elo": strength,
+    "Elo difference": function () { return gap(H, A, function (t) { return "With home court, is " + t; }, plain, " Elo stronger", 1, 0, "With home court, is " + H + " as strong, or stronger?"); },
+    "Home minutes unavailable": outs, "Away minutes unavailable": outs,
+    "Availability advantage (minutes)": function () { return gap(A, H, function (t) { return "Are " + possessive(t) + " absences worth"; }, mins, " a game more", 1, 0, "Are " + possessive(A) + " absences worth as much, or more?"); },
+    "Players out, difference": function () { return gap(A, H, function (t) { return "Is " + t + " missing"; }, players, " more", 1, 0, "Is " + A + " missing as many players, or more?"); },
+    "Elo difference x rest advantage": function () { return pair("Is the stronger team clearly more rested?", "Is the stronger team clearly less rested?"); },
+    "Win % difference x rest advantage": function () { return pair("Is the team with the better record more rested?", "Is the team with the better record less rested?"); },
+    "Elo difference x availability advantage": function () { return pair(T < 0.5 ? "Is the stronger team missing less?" : T < 5 ? "Is the stronger team missing clearly less?" : "Is the stronger team missing far less?", T > -8 ? "Is the stronger team missing clearly more?" : "Is the stronger team missing far more?"); },
+    "Rest advantage x travel advantage": function () { return pair("Did the more rested team also travel " + (T < 0.8 ? "less?" : "clearly less?"), "Did the more rested team travel further?"); },
+    "Win % difference x streak difference": function () { return pair("Is the team with the better record also on the better run?", "Is the team with the better record on the worse run?"); }
+  }[key];
+  if (W) return W();
+  var p = roundPair(T, v, 2); /* a new input without words yet */
+  return out(key + ": " + p[0] + " or more?", !below, String(p[1]));
+}
+/* The questions of one step. The inputs without a number can come twice in a
+   step with another limit; the second one then says only how it differs. */
+function askedWords(asked, H, A) {
+  var words = asked.map(function (a) { return stepWords(a, H, A); });
+  if (words.length > 1 && words[0].q === words[1].q)
+    words[1].q = Math.abs(asked[1].limit) > Math.abs(asked[0].limit) ? "And by an even bigger margin?" : "Or by a smaller margin?";
+  return words;
+}
 /* The five factors that pushed most, whatever the direction. */
 function mainFactors(rows, n) {
   return rows.slice().sort(function (a, b) { return Math.abs(b.shap) - Math.abs(a.shap); }).slice(0, n || 5);
@@ -1277,7 +1430,7 @@ if (typeof module !== "undefined" && module.exports) {
     addDays, seasonForDate, awayFromBase, stretchRows, stretchSummary, stretchLeague,
     sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
     indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups,
-    COMPARE_LEVEL, plainFactor, mainFactors,
+    COMPARE_LEVEL, plainFactor, mainFactors, walkSteps, roundPair, stepWords, askedWords,
     isTired, nightOf, nightCost, nightCounts, nightTable, signed, chanceBy, tiredSwing,
     teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, nameList };
 }
@@ -1374,7 +1527,7 @@ var state = {
   player: null, lastN: 82, measure: "min",
   conf: "All", whose: "own", restLoc: "All", luckSpan: "all", luckSort: null, back: null, travelTeam: null,
   whyTeam: null, boxTeam: null, restView: "summary",
-  opponents: false, allFactors: false, folds: {},
+  opponents: false, allFactors: false, winView: "arrows", steps: null, stepsStatus: null, folds: {},
   tableFilter: "All", tableSearch: "", tableSort: null,
   leagueSort: null, restSort: null,
   prevSeason: null, prevLoading: null, prevLoadingKey: null,
@@ -1426,6 +1579,7 @@ function readAddress() {
   state.help = q.get("help") === "density";
   state.month = /^\d{4}-\d{2}$/.test(q.get("month") || "") ? q.get("month") : null;
   state.date = q.get("date") || null;
+  state.winView = q.get("win") === "steps" ? "steps" : "arrows";
   state.player = q.get("player") || null;
   state.lastN = Math.max(1, +q.get("n") || 82);
   state.measure = q.get("measure") === "load" ? "load" : "min";
@@ -1475,6 +1629,7 @@ function syncURL(push) {
   }
   if (state.view === "league") p.set("tab", state.tabLeague);
   if (state.view === "game" && state.date) p.set("date", state.date);
+  if (state.view === "game" && state.winView === "steps") p.set("win", "steps");
   if (state.view === "players") {
     if (state.player) p.set("player", state.player);
     if (state.lastN !== 82) p.set("n", state.lastN);
@@ -1885,6 +2040,7 @@ var GLOSSARY = [
   ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
   ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule, and is worked out again seven times a day. Changing Weights does not change it."],
   ["SHAP contribution","How far one factor pushed this prediction. In the arrows on Game, right helps the home team and left helps the away team; longer means it mattered more. Select an arrow to see its SHAP number. It shows what the model leaned on, not proof that the factor caused the result."],
+  ["Step by step","How the model reached its win chance. It is made of 250 small steps. Each step asks one or two questions about the game and moves the chance a little, up or down. The last dot is the win chance on the card. Most questions come back several times with a different limit, because each step corrects what the ones before it got wrong. A single step says little; the shape of the whole line says more."],
   ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
@@ -1906,7 +2062,7 @@ function openGlossary(term) {
   function draw() {
     var q = ($("glossary-search").value || "").toLowerCase();
     var rows = GLOSSARY.filter(function (g) {
-      return (WIN_LIVE || !/^(Win chance|SHAP)/.test(g[0])) && (!q || (g[0] + " " + g[1]).toLowerCase().indexOf(q) >= 0); });
+      return (WIN_LIVE || !/^(Win chance|SHAP|Step by step)/.test(g[0])) && (!q || (g[0] + " " + g[1]).toLowerCase().indexOf(q) >= 0); });
     $("glossary-list").innerHTML = rows.length ? rows.map(function (g) {
       return '<div class="gloss-row' + (term && g[0] === term ? " gloss-hit" : "") +
         '"><dt>' + esc(g[0]) + "</dt><dd>" + esc(g[1]) + (g[0] === "Density" || g[0] === "Weights"
@@ -2776,10 +2932,11 @@ var WIN_LIVE = true;
 /* A static file on this same site, so it never waits for the data
    server and a failure never blocks the schedule. */
 var WIN_BASE = "https://josedv82.github.io/NBA_Schedule_XGBoost_Classifier/app/";
-var WIN_FIRST_SEASON = 2025;
+var WIN_FIRST_SEASON = 2022;
 function loadPredictions() {
   var season = state.season;
   state.predictions = null; state.winStatus = "none";
+  state.steps = null; state.stepsStatus = null;
   if (!WIN_LIVE || season < WIN_FIRST_SEASON) return;
   state.winStatus = "loading";
   var hour = new Date().toISOString().slice(0, 13); /* a fresh copy each hour */
@@ -2804,7 +2961,7 @@ function winCardHtml(g, o) {
   var p = predictionFor(state.predictions, g);
   var played = g.score_for != null && g.score_against != null;
   if (state.winStatus === "none")
-    return head + '<p class="muted">Win chance starts with 2025-26. Earlier seasons were used to teach the model.</p>';
+    return head + '<p class="muted">Win chance starts with 2022-23. Earlier seasons were used to teach the model.</p>';
   if (state.winStatus === "loading") return head + '<p class="muted">Loading…</p>';
   if (state.winStatus === "failed")
     return head + '<p class="muted">Win chance could not be loaded. Everything else on this page still works.</p>' +
@@ -2837,7 +2994,8 @@ function winCardHtml(g, o) {
     '<p class="note">' + esc(note) + "</p>" +
     (night ? '<p class="win-tired">Only ' + esc(shortName(tired.team)) + (played ? " was " : " is ") + tfTag("tired", tired) +
       ". Between two teams like these that usually takes about " + swing + " points off their win chance.</p>" : "") +
-    forceHtml(p, home, away, g.team);
+    '<div class="win-switch">' + segHtml("win-view", [["arrows", "What moved it"], ["steps", "Step by step"]], state.winView) + "</div>" +
+    '<div id="win-detail"></div>'; /* filled by showWinDetail */
 }
 /* The force plot. Right always helps the home team, left the away team.
    Black is the chosen team, tan the opponent. The five longest arrows show;
@@ -2848,8 +3006,7 @@ function forceHtml(p, home, away, chosen) {
   var side = { up: home.team === chosen ? "force-mine" : "force-theirs",
                down: away.team === chosen ? "force-mine" : "force-theirs" };
   var H = shortName(home.team), A = shortName(away.team);
-  return '<h4 class="force-title">What moved this prediction</h4>' +
-    '<div class="force' + (state.allFactors ? " force-all" : "") + '" id="force">' + rows.map(function (r) {
+  return '<div class="force' + (state.allFactors ? " force-all" : "") + '" id="force">' + rows.map(function (r) {
       var up = r.shap >= 0, words = plainFactor(r.key, r.raw, H, A) || [r.name, r.value];
       var tip = "It pushed the prediction towards " + (up ? H : A) + ".";
       var model = "In the model: " + r.name + " = " + r.value + ", SHAP " + (up ? "+" : "") + r.shap.toFixed(3) + ".";
@@ -2865,6 +3022,139 @@ function forceHtml(p, home, away, chosen) {
       forceMoreText(small) + "</button>" : "") +
     '<p class="force-tip" id="force-tip" aria-live="polite" hidden></p>';
 }
+/* ----- Win chance, step by step ----- */
+/* Loaded only when someone opens it: about 45 KB for this season. */
+var STEP = { x: null, y: null, n: null, path: null, mine: null };
+function loadSteps() {
+  var season = state.season;
+  if (state.stepsStatus === "loading") return;
+  state.stepsStatus = "loading";
+  var hour = new Date().toISOString().slice(0, 13);
+  fetchJSON(WIN_BASE + "steps-" + season + ".json?h=" + hour, 15000).then(function (file) {
+    if (season !== state.season) return;
+    state.steps = file; state.stepsStatus = "ready"; showWinDetail();
+  }).catch(function () {
+    if (season !== state.season) return;
+    state.stepsStatus = "failed"; showWinDetail();
+  });
+}
+/* The lower half of the Win chance card: the arrows or the steps. */
+function winDetailHtml(p, g, o) {
+  if (state.winView !== "steps") return forceHtml(p, g.is_home ? g : o, g.is_home ? o : g, g.team);
+  if (state.stepsStatus === "failed")
+    return '<p class="muted">The steps could not be loaded.</p><button type="button" class="btn btn-ghost" id="steps-retry">Try again</button>';
+  if (state.stepsStatus !== "ready") return '<p class="muted">Loading…</p>';
+  var walk = walkSteps(state.steps, state.predictions.factors, p.id);
+  /* The two files are saved together, but one can be an hour older in the
+     browser. Never show steps that end somewhere else than the win chance. */
+  if (!walk || Math.abs(walk.steps[walk.steps.length - 1].chance - p.p) > 0.002)
+    return '<p class="muted">There are no steps for this game.</p>';
+  STEP.path = walk; STEP.mine = winPct(p, g.is_home); STEP.n = null;
+  var last = walk.steps.length;
+  return '<div class="steps"><div class="steps-chart"><div id="steps-plot"></div>' +
+    '<input type="range" id="steps-range" min="1" max="' + last + '" step="1" value="1" aria-label="Step"></div>' +
+    '<div class="steps-side"><div class="steps-head"><button type="button" class="steps-btn" data-step="-1" aria-label="Step back">‹</button>' +
+    '<span id="steps-count"></span><button type="button" class="steps-btn" data-step="1" aria-label="Step forward">›</button>' +
+    '<span id="steps-now"></span></div><div id="steps-ask"></div></div></div>';
+}
+function showWinDetail() {
+  var box = $("win-detail"), g = selectedGame();
+  if (!box || !g) return;
+  var p = predictionFor(state.predictions, g);
+  if (!p) return;
+  if (state.winView === "steps" && !state.stepsStatus) loadSteps();
+  box.innerHTML = winDetailHtml(p, g, oppRow(g));
+  bindForce(box);
+  if ($("steps-retry")) $("steps-retry").addEventListener("click", function () { loadSteps(); showWinDetail(); });
+  if ($("steps-plot")) bindSteps(g);
+}
+/* The chosen team's chance after step n, in percent. 0 is before the first. */
+function stepChance(n, isHome) {
+  var c = 100 * (n ? STEP.path.steps[n - 1].chance : STEP.path.start);
+  return isHome ? c : 100 - c;
+}
+function drawSteps(g) {
+  var plot = $("steps-plot"), last = STEP.path.steps.length, all = [], i;
+  for (i = 0; i <= last; i++) all.push(stepChance(i, g.is_home));
+  var W = plot.clientWidth, H = W < 480 ? 230 : 280, L = 40, R = 14, T = 30, B = 12;
+  var lo = Math.floor((Math.min.apply(null, all.concat([50])) - 2) / 10) * 10;
+  var hi = Math.ceil((Math.max.apply(null, all.concat([50])) + 2) / 10) * 10;
+  var x = STEP.x = function (n) { return L + (W - L - R) * n / last; };
+  var y = STEP.y = function (v) { return T + (H - T - B) * (hi - v) / (hi - lo); };
+  var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' +
+    esc(possessive(shortName(g.team)) + " chance went from " + Math.round(all[0]) + "% before the first question to " + STEP.mine + "% after the last one") + '">' +
+    '<text x="0" y="12">' + esc(possessive(shortName(g.team))) + " chance</text>";
+  for (i = lo; i <= hi; i += 10)
+    s += '<line class="steps-' + (i === 50 ? "half" : "grid") + '" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(i) + '" y2="' + y(i) + '"/>' +
+      '<text x="' + (L - 8) + '" y="' + (y(i) + 4) + '" text-anchor="end">' + i + "%</text>";
+  s += '<g class="steps-dots">' + all.map(function (v, n) {
+    return '<circle cx="' + x(n).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="2.4" class="' + (v < 50 ? "theirs" : "mine") + '"/>'; }).join("") + "</g>";
+  /* the last dot is the win chance at the top of the card. Its label goes
+     above it or below it, as near as it can be without covering a dot. */
+  var end = all[last];
+  function covered(base) {
+    if (base > H - 2 || base - 18 < 14) return 999;
+    return all.filter(function (v, n) { return x(n) > W - R - 44 && y(v) > base - 19 && y(v) < base + 4; }).length;
+  }
+  var label = y(end) - 14, least = 999;
+  for (i = 0; i < 20 && least; i++) [y(end) - 14 - 6 * i, y(end) + 28 + 6 * i].forEach(function (base) {
+    if (covered(base) < least) { least = covered(base); label = base; }
+  });
+  s += '<circle class="steps-end ' + (end < 50 ? "theirs" : "mine") + '" cx="' + x(last) + '" cy="' + y(end) + '" r="6"/>' +
+    '<text class="steps-final" x="' + (W - R + 6) + '" y="' + label + '" text-anchor="end">' + STEP.mine + "%</text>" +
+    '<g id="steps-mark" style="display:none"><line y1="' + T + '" y2="' + (H - B) + '"/><circle r="7"/></g></svg>';
+  plot.innerHTML = s;
+}
+function setStep(n, g) {
+  var last = STEP.path.steps.length;
+  STEP.n = n = Math.max(1, Math.min(last, Math.round(n)));
+  var now = stepChance(n, g.is_home), d = now - stepChance(n - 1, g.is_home), mark = $("steps-mark");
+  mark.style.display = "";
+  mark.firstChild.setAttribute("x1", STEP.x(n)); mark.firstChild.setAttribute("x2", STEP.x(n));
+  mark.lastChild.setAttribute("cx", STEP.x(n)); mark.lastChild.setAttribute("cy", STEP.y(now));
+  mark.setAttribute("class", now < 50 ? "theirs" : "mine");
+  var range = $("steps-range");
+  range.value = n;
+  range.setAttribute("aria-valuetext", "Step " + n + ", " + shortName(g.team) + " " + now.toFixed(1) + "%");
+  $("steps-count").innerHTML = "Step <b>" + n + "</b>";
+  $("steps-now").innerHTML = "<b>" + now.toFixed(1) + "%</b> <span>" + (Math.abs(d) < 0.05 ? "no change" : (d > 0 ? "up " : "down ") + Math.abs(d).toFixed(1)) + "</span>";
+  var home = g.is_home ? g.team : g.opponent, away = g.is_home ? g.opponent : g.team;
+  $("steps-ask").innerHTML = askedWords(STEP.path.steps[n - 1].asked, shortName(home), shortName(away)).map(function (w) {
+    return '<div class="ask"><b class="' + (w.yes ? "ask-yes" : "ask-no") + '">' + (w.yes == null ? "?" : w.yes ? "Yes" : "No") + "</b><p>" +
+      esc(w.q) + (w.fact ? "<small>" + esc(w.fact) + "</small>" : "") + "</p></div>";
+  }).join("");
+}
+function bindSteps(g) {
+  var plot = $("steps-plot"), range = $("steps-range"), down = false;
+  drawSteps(g);
+  plot.firstChild.querySelector(".steps-dots").classList.add("steps-draw");
+  $("steps-count").innerHTML = STEP.path.steps.length + " steps";
+  $("steps-ask").innerHTML = '<p class="steps-intro">The model asks one or two questions about the game at each step. ' +
+    "Every dot is the chance it has so far. Drag along the dots to read them.</p>";
+  range.addEventListener("input", function () { setStep(+range.value, g); });
+  function at(e) {
+    var box = plot.getBoundingClientRect(), a = STEP.x(0), b = STEP.x(STEP.path.steps.length);
+    setStep((e.clientX - box.left - a) / (b - a) * STEP.path.steps.length, g);
+  }
+  plot.addEventListener("pointerdown", function (e) { down = true; plot.setPointerCapture(e.pointerId); at(e); });
+  plot.addEventListener("pointermove", function (e) { if (down) at(e); });
+  ["pointerup", "pointercancel"].forEach(function (k) { plot.addEventListener(k, function () { down = false; }); });
+  /* one step at a time; hold the button to keep going */
+  document.querySelectorAll("[data-step]").forEach(function (b) {
+    var wait = 0, go = 0, by = +b.dataset.step;
+    function one() { setStep(STEP.n ? STEP.n + by : 1, g); }
+    function stop() { clearTimeout(wait); clearInterval(go); }
+    b.addEventListener("click", function (e) { if (!e.detail) one(); }); /* the keyboard */
+    b.addEventListener("pointerdown", function () { one(); stop(); wait = setTimeout(function () { go = setInterval(one, 90); }, 420); });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(function (k) { b.addEventListener(k, stop); });
+  });
+}
+window.addEventListener("resize", function () {
+  var plot = $("steps-plot"), g = plot && selectedGame();
+  if (!g || !plot.firstChild || +plot.firstChild.getAttribute("width") === plot.clientWidth) return;
+  drawSteps(g);
+  if (STEP.n) setStep(STEP.n, g);
+});
 function forceMoreText(n) {
   return state.allFactors ? "Show only the biggest" : n === 1 ? "Show 1 smaller one" : "Show the " + n + " smaller ones";
 }
@@ -4079,6 +4369,12 @@ function renderGame(el) {
         state.whyTeam = b.getAttribute("data-value");
         renderScreen();
       }
+      if (b.getAttribute("data-seg") === "win-view") {
+        state.winView = b.getAttribute("data-value");
+        b.parentNode.querySelectorAll("button").forEach(function (x) {
+          x.classList.toggle("active", x === b); x.setAttribute("aria-pressed", x === b); });
+        syncURL(); showWinDetail();
+      }
     });
   });
   el.querySelectorAll("[data-also]").forEach(function (b) {
@@ -4088,7 +4384,7 @@ function renderGame(el) {
   });
   if ($("model-link")) $("model-link").addEventListener("click", function () {
     state.tabLeague = "model"; goTo("league", true); });
-  bindForce(el);
+  showWinDetail();
   if ($("win-retry")) $("win-retry").addEventListener("click", function () {
     loadPredictions(); renderScreen(); });
   loadWhoIsOut(g, o);

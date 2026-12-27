@@ -754,7 +754,6 @@ table.data.schedule-table th:nth-child(2){width:118px}
 .win-ends{display:flex;justify-content:space-between;gap:16px;margin-top:6px}
 .win-ends>span{display:flex;align-items:center;gap:10px} .win-ends .badge-sm{margin:0} .win-ends em{font-style:normal}
 .win-ends strong{font-size:40px;font-family:"Source Serif 4",Georgia,serif;font-weight:600}
-.force-title{margin-top:18px}
 .force{margin-top:10px}
 .force-row,.force-axis{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:4px 16px;
   align-items:center;width:100%}
@@ -774,6 +773,36 @@ table.data.schedule-table th:nth-child(2){width:118px}
 .force-ends b{font-weight:600;padding:4px 6px;background:#e5dac4}
 .force-ends b+b{background:#efe7d9}
 .force-tip{margin-top:12px;padding:10px 14px;border-radius:8px;background:#f7f1e5;font-size:14px;min-height:62px}
+/* Win chance, step by step */
+.win-switch{margin-top:18px}
+#win-detail{margin-top:14px}
+.steps{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:0 32px;align-items:center}
+#steps-plot{touch-action:pan-y;cursor:pointer;-webkit-user-select:none;user-select:none}
+#steps-plot svg{display:block} #steps-plot text{font-size:13px;fill:var(--quiet)}
+.steps-grid{stroke:var(--line)} .steps-half{stroke:var(--quiet)}
+.steps-chart circle.mine,.mine>circle{fill:var(--text)} .steps-chart circle.theirs,.theirs>circle{fill:var(--theirs)}
+#steps-plot .steps-final{font:600 22px "Source Serif 4",Georgia,serif;fill:var(--text);paint-order:stroke;stroke:var(--card);stroke-width:6px;stroke-linejoin:round}
+#steps-mark line{stroke:var(--quiet)} #steps-mark circle{fill:var(--card);stroke-width:3.5}
+#steps-mark.mine circle{stroke:var(--text)} #steps-mark.theirs circle{stroke:var(--theirs)}
+#steps-range{display:block;width:calc(100% - 38px);margin:0 0 0 32px;height:36px;accent-color:var(--text)}
+.steps-head{display:flex;align-items:center;gap:8px;font-variant-numeric:tabular-nums}
+.steps-btn{flex:none;width:40px;height:40px;border:1px solid var(--border);border-radius:9px;font-size:20px;line-height:1;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+.steps-btn:hover{background:#f3ead9}
+#steps-count{color:var(--quiet);min-width:68px;white-space:nowrap;text-align:center} #steps-count b{color:var(--text)}
+#steps-now{margin-left:auto;color:var(--quiet);text-align:right} #steps-now span{white-space:nowrap} #steps-now b{color:var(--text);font-size:20px;margin-right:4px}
+#steps-ask{margin-top:14px;min-height:150px}
+.steps-intro{margin:0;color:var(--quiet)}
+.ask{display:grid;grid-template-columns:44px minmax(0,1fr);gap:12px;padding:10px 0;border-top:1px solid var(--line)}
+.ask b{align-self:start;padding:3px 0;border-radius:6px;text-align:center;font-size:14px;border:1px solid var(--text)}
+.ask-yes{background:var(--text);color:var(--card)}
+.ask p{margin:0;line-height:1.35} .ask small{display:block;color:var(--quiet);font-size:14px;margin-top:2px}
+.steps-draw{animation:steps-draw .9s ease-out} @keyframes steps-draw{from{clip-path:inset(0 100% 0 0)} to{clip-path:inset(0)}}
+@media (prefers-reduced-motion:reduce){.steps-draw{animation:none}}
+@media (max-width:700px){
+  .win-switch .seg{width:100%;flex-wrap:nowrap} .win-switch .seg button{flex:1;padding:6px;white-space:nowrap}
+  .steps{grid-template-columns:minmax(0,1fr);gap:8px}
+  #steps-ask{margin-top:8px;min-height:176px}
+}
 .also-game .also-win{color:var(--text)}
 .model-totals{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cal-row{display:grid;grid-template-columns:92px 1fr 72px;gap:12px;align-items:center;

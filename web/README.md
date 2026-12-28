@@ -34,9 +34,12 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   other seven, and selecting an arrow gives the name and number in the model.
   The arrows are the first of three tabs, Biggest factors. Step by step is
   the route of the model to its win chance: a line that starts from two equal
-  teams, makes four big moves (strength, players, margin, back-to-back) and
-  then 250 small steps. Play walks through it, dragging along the line shows
-  any step. What if changes the minutes of the players, or sits them out, and
+  teams, answers four big questions (strength, players, margin,
+  back-to-back) and then corrects itself in 250 small steps, added up by
+  topic. It opens with the whole game in a few sentences, and every stop says
+  what the model saw and what that did to the chance. Play walks through it,
+  a tap or a drag on the line goes to any stop. Two windows go deeper: why
+  the model repeats a question, and all the corrections of the game. What if changes the minutes of the players, or sits them out, and
   gives the new win chance with a likely range. Each player has a score there
   from 40 to 99, drawn as a ring.
   On nights when only one team is tired, one line says what that is worth
@@ -190,13 +193,19 @@ that was; once a game starts its prediction is frozen.
 The model has two parts: a first estimate from four things (team strength,
 the players available, scoring margins, back-to-backs), then 250 small trees
 that correct it.
-**Step by step** walks one game through the model in the browser
-(`walkSteps`). `steps-<season>.json` from the same repo holds the 250 trees
-and for each game its 46 inputs, the four big moves and what the small steps
-were about. It is loaded only when someone opens the tab, and `?win=steps` in
-the address opens it. `moveWords` has the words of the big moves, `stepWords`
-turns a limit in a tree into a question. If the steps do not end at the win
-chance on the card, they are not shown.
+**Step by step** walks one game through the model in the browser (`walkSteps`).
+`steps-<season>.json` from the same repo holds the 250 trees and for each game
+its 46 inputs and the four big questions. It is loaded only when someone opens
+the tab, and `?win=steps` in the address opens it. `moveWords` has the words of
+the big questions, `stepWords` turns a limit in a tree into a question. The
+model asks the same things again and again, a little each time.
+`stepCorrections` adds the steps up by the topic of their first question
+(`STEP_TOPICS`, the same seven topics as in `generate_predictions.py`), biggest
+first: three get a stop of their own (`FIXES`) and the rest share the last one.
+It only changes the order of the small steps, so the end stays the same. Of the
+questions of a topic it shows the closest limits, three at most (`mainAsked`).
+`winStory` writes the few sentences that open the tab. If the steps do not end
+at the win chance on the card, they are not shown.
 **What if** works the win chance out again in the browser (`whatIfChance`), so
 nothing is sent anywhere. `players-<season>.json` has the players of each
 team's next game: score, likely range, usual minutes and value. When a player

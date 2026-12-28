@@ -1459,6 +1459,64 @@ function withNewer(reports, fresh) {
     .sort(function (a, b) { return a.date < b.date ? -1 : 1; });
 }
 
+/* ---------- Injury history (pure, tested) ----------
+   Every time a player missed games of his team with a new injury on the
+   report. Injury management or recovery counts too when it kept him out for
+   more than a week, because some long injuries are never listed otherwise.
+   { player id: [{ last, first, back, seen, reason }] }. last: his last game
+   before it, null when he started the season out. first: the first game he
+   missed. back: the day he played again, or null. seen: the last
+   report with him on it. */
+var ONGOING_INJURY = /manag|maint|recover|rehab/i, ILLNESS = /illness|flu|covid|virus|sick|infection|health and safety|protocols/i;
+function injuryAbsences(logs, reports) {
+  var teamDays = {}, byPlayer = {}, listed = {}, out = {};
+  logs.forEach(function (l) {
+    var d = String(l.date || l.game_date).slice(0, 10), t = l.team || l.team_tricode;
+    if (!(+l.minutes > 0)) return;
+    (teamDays[t] = teamDays[t] || {})[d] = 1;
+    (byPlayer[l.player_id] = byPlayer[l.player_id] || []).push({ date: d, team: t });
+  });
+  Object.keys(teamDays).forEach(function (t) { teamDays[t] = Object.keys(teamDays[t]).sort(); });
+  Object.keys(reports).forEach(function (t) {
+    reports[t].forEach(function (r) { r.players.forEach(function (p) {
+      var fresh = isNewInjury(p);
+      if (!fresh && !(p.status === "Out" && p.type === "injury" && ONGOING_INJURY.test(p.reason) && !ILLNESS.test(p.reason))) return;
+      var id = playerId(p);
+      (listed[id] = listed[id] || {})[r.date] = { reason: p.reason, fresh: fresh };
+    }); });
+  });
+  /* The absence between two days, if it was an injury. */
+  function add(id, t, last, back) {
+    function between(d) { return (!last || d > last) && (!back || d < back); }
+    var lists = Object.keys(listed[id]).filter(between).sort();
+    if (!lists.length) return;
+    var first = (teamDays[t] || []).filter(between)[0];
+    var a = { last: last, first: first && first < lists[0] ? first : lists[0], back: back, seen: lists[lists.length - 1], reason: listed[id][lists[0]].reason };
+    if (lists.some(function (d) { return listed[id][d].fresh; }) || isLongInjury(a)) (out[id] = out[id] || []).push(a);
+  }
+  Object.keys(listed).forEach(function (id) {
+    var g = (byPlayer[id] || []).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+    if (!g.length) return add(id, null, null, null);
+    add(id, g[0].team, null, g[0].date);
+    g.forEach(function (x, i) { add(id, x.team, x.date, g[i + 1] ? g[i + 1].date : null); });
+  });
+  return out;
+}
+/* Longer than a week. While he is not back, up to the last report with him. */
+function isLongInjury(a) {
+  return parseDate(a.back || a.seen) - parseDate(a.last || a.first) > JUST_BACK.daysOut * 86400000;
+}
+/* What a player had by one day. absences: this season's, last: how many long
+   injuries he had last season. */
+function injuryHistory(absences, day, last) {
+  var before = (absences || []).filter(function (a) { return a.first <= day; }), from = parseDate(day) - JUST_BACK.daysAgo * 86400000;
+  return { recent: before.filter(function (a) { return a.back && !isLongInjury(a) && parseDate(a.last || a.first) >= from; }).length,
+    season: before.filter(function (a) { return isLongInjury(a); }).length, last: last || 0 };
+}
+/* Players in 100 who got injured for more than a week in their next ten games,
+   and the 95% range, by how many of these injuries they had: none, one or two,
+   three or more, at most two of each kind. Regulars since 2019-20. */
+var INJURY_RATES = [["None", 11, 10, 12], ["1 or 2", 17, 16, 18], ["3 or more", 25, 24, 27]];
 /* ---------- Just back (pure, tested) ---------- */
 /* Injuries on the report that are not new ones. */
 var NOT_NEW_INJURY = new RegExp("illness|flu|covid|virus|sick|infection|manag|maint|recondition|" +
@@ -1535,7 +1593,7 @@ if (typeof module !== "undefined" && module.exports) {
     COMPARE_LEVEL, plainFactor, mainFactors, walkSteps, roundPair, stepWords, askedWords,
     moveWords, smallTopics, treesSum, readPlayer, lineupStrength, whatIfValues, whatIfChance, ringArc,
     isTired, nightOf, nightCost, nightCounts, nightTable, signed, chanceBy, tiredSwing,
-    teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, nameList };
+    teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, injuryAbsences, isLongInjury, injuryHistory, nameList };
 }
 
 /* ---------- browser app: four screens (handoff sections 4-10) ---------- */
@@ -2061,6 +2119,40 @@ function loadBack() {
     .catch(function () { return null; });
   return backLoading;
 }
+/* ----- Injury history ----- */
+/* injury-history.json: { player id: injuryHistory } for everyone who had an
+   injury that counts, made with the other saved files. */
+var historyLoading = null;
+function loadHistory() {
+  if (state.season !== latestSeason) return Promise.resolve(null);
+  if (!historyLoading) historyLoading = fetchJSON(DATA_BASE + "injury-history.json", 15000)
+    .then(function (p) { return p && p.data && p.data.players ? p.data.players : null; })
+    .catch(function () { return null; });
+  return historyLoading;
+}
+function historyWords(h) {
+  function n(x, kind) { return x + " " + kind + (x === 1 ? " injury" : " injuries"); }
+  var w = [];
+  if (h && h.recent) w.push(n(h.recent, "short") + " in the last four weeks");
+  if (h && h.season) w.push(n(h.season, "long") + " this season");
+  if (h && h.last) w.push(n(h.last, "long") + " last season");
+  return (w.length ? w.join(", ") : "No short injury in the last four weeks and no long one this season or last") + ".";
+}
+function historyHtml(h) {
+  return '<div class="history"><h4>Injury history ' + infoBtn("Injury history", "injury history") + "</h4><p>" + esc(historyWords(h)) + '</p><p class="note">From the official injury report. Long is more than a week.</p></div>';
+}
+function helpHistory() {
+  function box(title, text) { return "<div><strong>" + title + "</strong><p>" + text + "</p></div>"; }
+  return { lead: "How often a player was out injured lately, from the NBA’s official injury report.",
+    html: "<h3>What counts</h3>" + '<div class="hp-tiles hp-three">' + box("Last four weeks", "Short injuries: out for a week or less and playing again.") +
+      box("This season", "Long injuries: out for more than a week.") + box("Last season", "Long injuries.") + "</div>" +
+      "<h3>Does it matter?</h3><p>Across the league, yes. This is how many players in 100 had a long injury in their next ten games, by how many injuries they had behind them:</p>" +
+      '<div class="rate-rows">' + INJURY_RATES.map(function (v) {
+        return '<div class="rate-row"><span>' + v[0] + '</span><span class="rate-track"><u style="left:' + v[2] / 0.3 + "%;width:" + (v[3] - v[2]) / 0.3 + '%"></u><i style="left:' + v[1] / 0.3 + '%"></i></span><strong>' + v[1] + " in 100</strong></div>"; }).join("") + "</div>" +
+      '<p class="note">The line is the result, the darker band its likely range. Players with 15 minutes a game or more, since 2019-20. At most two of each kind are counted.</p>' +
+      "<h3>Good to know</h3><ul><li>This is about players in general. Even with three or more, 75 of 100 got through those ten games without a long injury.</li>" +
+      "<li>Most long injuries happened to players with fewer than three. That is why the app does not put a risk on a player.</li><li>Illness and rest do not count. Injury management or recovery counts when it lasts more than a week.</li></ul>" };
+}
 /* One player on the report, and since when. played: is the game of this
    list over, so that it counts as missed too? */
 function injuryRowHtml(p, played, opener) {
@@ -2146,6 +2238,7 @@ var GLOSSARY = [
   ["Step by step","The route of the model to its win chance, from left to right. Above the middle line your team is the favourite, below it the opponent. Every game starts from two equal teams. Four big moves follow: how strong the teams are, how good the available players are, their scoring margins and who is on a back-to-back. Then come 250 small steps. Each one asks one or two questions about the game and corrects the chance a little. The line ends at the win chance on the card."],
   ["Player score","A player's impact on winning, from his box scores and from how his team did when he played, this season and last. 75 is an average player and 99 is the top. The light end of the ring is the likely range: the score again with other samples of past games. Box scores miss most of what a player does on defence, so good defenders can score too low."],
   ["What if","The win chance again with other minutes for the players. When a player plays less, his teammates share his minutes. The likely range comes from working out the player scores and the model again with other samples of past games. It is an estimate for one game, and it does not know what rest does for the next ones."],
+  ["Injury history","From the NBA's official report: short injuries (a week or less) in the last four weeks, and long ones this season and last. Across the league, players with more of them get injured more often. It does not say what will happen to one player."],
   ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
@@ -2209,7 +2302,7 @@ function tfDaysHtml(r) {
 var HELP = {
   "Win chance": helpWin, "Biggest factors": helpMoved, "Step by step": helpSteps, "What if": helpWhatIf,
   "Player score": helpScore, "Difficulty": helpDifficulty, "Player load": helpLoad, "Minutes chart": helpMinutes,
-  "Season chart": helpSeason, "Pinch point": helpPinch, "Injury report": helpReport, "Just back": helpBack
+  "Season chart": helpSeason, "Pinch point": helpPinch, "Injury report": helpReport, "Just back": helpBack, "Injury history": helpHistory
 };
 /* Glossary terms that open a window under another name. */
 var HELP_FOR = { "SHAP contribution": "Biggest factors", "Usual week": "Minutes chart", "Seven-game density": "Season chart" };
@@ -5209,7 +5302,7 @@ function renderPlayers(el) {
     });
   }
   repPromise.then(function () { drawOut(); refreshReports([team], drawOut); });
-  Promise.all([loadLogs(team), backPromise]).then(function (loaded) {
+  Promise.all([loadLogs(team), backPromise, loadHistory()]).then(function (loaded) {
     var logs = loaded[0], movedTo = (loaded[1] && loaded[1].movedTo) || {};
     /* Played here this season, plays for another team now. */
     function gone(p) { var m = movedTo[p.player_id]; return m && m.team !== team ? m.team : null; }
@@ -5348,7 +5441,7 @@ function renderPlayers(el) {
       }).join("") + "</select></div>" +
       (gone(me) ? '<p class="note player-gone">Now with ' + esc(shortName(gone(me))) + ". These are his games for " +
         esc(shortName(team)) + ".</p>" : "") +
-      weekHtml(lm, spanWeeks >= 5, over) +
+      weekHtml(lm, spanWeeks >= 5, over) + (loaded[2] ? historyHtml(loaded[2][playerId(me)]) : "") +
       '<div class="player-tools">' +
       segHtml("measure", [["min","Minutes"],["load","Load"]], state.measure) +
       (state.measure === "load" ? infoBtn("Player load", "player load") : infoBtn("Minutes chart", "this chart")) +

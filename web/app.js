@@ -1000,6 +1000,7 @@ function plainFactor(name, v, H, A) {
   function elo(home) { return [possessive(home ? H : A) + " strength", Math.round(a).toLocaleString("en-GB") + " Elo in the model"]; }
   function out(home) { return [possessive(home ? H : A) + " absences", zero ? "none" : num(a, "min", "min") + " a game"]; }
   var F = {
+    "Players available, difference (points)": ["Players available", function () { return more("has the stronger players available", "Players available", num(a, "point", "points") + " a game better"); }],
     "Rest advantage (days)": ["Rest compared", function () { return more("had more rest", "Same rest", num(a, "day", "days") + " more"); }],
     "Home rest (days)": [possessive(H) + " rest", function () { return rest(true); }],
     "Away rest (days)": [possessive(A) + " rest", function () { return rest(false); }],
@@ -1052,16 +1053,19 @@ function plainFactor(name, v, H, A) {
 }
 /* ---------- Step by step (pure, tested) ---------- */
 /* One game walked through the model. file is steps-<season>.json, made by
-   generate_predictions.py in the model's repo: 250 small trees, each of them
-   one or two questions. Returns null when the file has no steps for this game, else
-   start: the home team's chance before the first question, and
+   generate_predictions.py in the model's repo: four big moves, then 250 small
+   trees, each of them one or two questions. Returns null when the file has no
+   steps for this game, else the home team's chance
+   start: in a game of two equal teams, first: after each big move, and
    steps: [{ chance, asked: [{ key, limit, value, below }] }] */
 function walkSteps(file, factors, id) {
   var game = file && file.games && file.games[id];
   if (!game) return null;
-  var model = file.models[game[0]], values = game[1], sum = model.start;
+  var model = file.models[game[0]], values = game[1], sum = game[2] == null ? model.start : game[2];
   function chance() { return 1 / (1 + Math.exp(-sum)); }
-  var out = { start: chance(), steps: [] };
+  /* game[3]: the big moves of the first estimate, before the small steps */
+  var sofar = model.start, out = { start: game[3] ? 1 / (1 + Math.exp(-model.start)) : chance(), first: (game[3] || []).map(function (x) {
+    sofar += x; return 1 / (1 + Math.exp(-sofar)); }), steps: [] };
   model.trees.forEach(function (node) {
     var asked = [];
     while (Array.isArray(node)) {
@@ -1228,6 +1232,104 @@ function forceRows(factors, p) {
     }
     return { key: f[0], raw: x[1], name: name, meaning: meaning, value: factorValue(x[1], f[2]), shap: x[2] };
   }).sort(function (a, b) { return b.shap - a.shap; });
+}
+
+/* The four big moves in words: [title, one word for the chart, what the model
+   saw]. game is one game of steps-<season>.json:
+   [which model, the inputs, start of the small steps, the big moves, topics] */
+function moveWords(names, game, H, A) {
+  function v(n) { return game[1][names.indexOf(n)]; }
+  function by(x, unit, dp, words) {
+    var n = x == null ? null : Math.abs(x).toFixed(dp);
+    return n == null ? "Not known yet." : +n === 0 ? "Both teams are the same here." : (x > 0 ? H : A) + " " + words + ", by " + n + " " + (unit || (+n === 1 ? "point" : "points") + " a game") + ".";
+  }
+  var h = v("Home back-to-back"), a = v("Away back-to-back"), eh = v("Home Elo (model)"), ea = v("Away Elo (model)");
+  return [["How strong are the teams?", "Strength", by(eh == null || ea == null ? null : eh - ea, "Elo", 0, "is stronger")],
+    ["Who can play?", "Players", by(v("Players available, difference (points)"), "", 1, "has the better players available")],
+    ["Who wins by more?", "Margin", by(v("Scoring margin difference"), "", 1, "has the better scoring margin")],
+    ["Who played yesterday?", "B2B", h && a ? "Both teams did." : h || a ? "Only " + (h ? H : A) + "." : "Neither team."]];
+}
+/* What the small steps used most. game[4] holds how far each of the seven
+   topics moved them, in the order of TOPICS in generate_predictions.py. */
+var SMALL_TOPICS = ["missing minutes", "rest", "travel", "recent games", "past results", "team strength", "the arena"];
+function smallTopics(game) {
+  return game[4].map(function (x, i) { return [SMALL_TOPICS[i], Math.abs(x)]; }).sort(function (a, b) { return b[1] - a[1]; })
+    .slice(0, 2).map(function (x) { return x[0]; });
+}
+/* ---------- What if (pure, tested) ----------
+   The win chance again with other minutes for the players. It uses the same
+   trees as Step by step, so it needs nothing from a server. */
+function treesSum(model, values) {
+  return model.trees.reduce(function (sum, node) {
+    while (Array.isArray(node)) {
+      var v = values[node[0]];
+      node = (v == null ? !!node[2] : v < node[1]) ? node[3] : node[4];
+    }
+    return sum + node;
+  }, 0);
+}
+/* A player of players-<season>.json as an object. weight is his part of the
+   team's minutes, value his points a game against an average player, draws
+   the same value worked out from other samples of past games. */
+function readPlayer(r) {
+  return { id: r[0], name: r[1], score: r[2], lo: r[3], hi: r[4], usual: r[5], weight: r[6], value: r[7], out: !!r[8], draws: r[9] };
+}
+/* How strong a team is with these minutes. minutes: { id: minutes } for the
+   players someone changed. Everyone else shares what is left as usual, and
+   a team with too few players fills up with bench players (low). */
+function lineupStrength(players, low, minutes, draw) {
+  var full = 0, rest = 0, sum = 0, used = 0, fixed = [];
+  players.forEach(function (p) {
+    var m = minutes[p.id], v = draw == null ? p.value : p.draws[draw];
+    if (m == null ? p.out : p.out && !m) return;
+    full += p.weight;
+    if (m == null) { rest += p.weight; sum += p.weight * v; }
+    else { var w = p.weight * m / p.usual; used += w; fixed.push([w, v]); }
+  });
+  full = Math.max(200, full);
+  var bench = Math.max(0, 200 - rest - used), share = Math.min(0.98, used / full);
+  var others = rest + bench ? (sum + bench * low) / (rest + bench) : low;
+  return 5 * (fixed.reduce(function (s, f) { return s + (used ? f[0] / used : 0) * share * f[1]; }, 0) + (1 - share) * others);
+}
+/* The model's inputs with other minutes. A player with fewer minutes counts
+   as partly out, a player with none as out. */
+function whatIfValues(names, values, teams, minutes) {
+  var v = values.slice(), at = {};
+  names.forEach(function (n, i) { at[n] = i; });
+  [["home", "Home", -1], ["away", "Away", 1]].forEach(function (s) {
+    var lost = 0, n = 0, k = at[s[1] + " minutes unavailable"], some = false;
+    teams[s[0]].forEach(function (p) {
+      var m = minutes[p.id];
+      if (m == null) return;
+      some = true;
+      lost += p.out ? -Math.min(m, p.usual) : p.usual - Math.min(m, p.usual);
+      n += p.out ? (m ? -1 : 0) : (m ? 0 : 1);
+    });
+    if (!some) return;
+    v[k] = Math.max(0, (v[k] || 0) + lost);
+    v[at["Players out, difference"]] += s[2] * n;
+    var gap = v[at["Away minutes unavailable"]] - v[at["Home minutes unavailable"]];
+    v[at["Availability advantage (minutes)"]] = gap;
+    v[at["Elo difference x availability advantage"]] = v[at["Elo difference (incl. home advantage)"]] / 100 * gap / 10;
+  });
+  return v;
+}
+/* The home team's chance with these minutes, and the same from each sample
+   of past games, so that the app can say how sure the change is. */
+function whatIfChance(names, model, game, file, id, minutes) {
+  var teams = file.games[id], trees = treesSum(model, whatIfValues(names, game[1], teams, minutes));
+  function chance(x) { return 1 / (1 + Math.exp(-x)); }
+  function moved(draw) {
+    return lineupStrength(teams.home, teams.low, minutes, draw) - lineupStrength(teams.home, teams.low, {}, draw) -
+      lineupStrength(teams.away, teams.low, minutes, draw) + lineupStrength(teams.away, teams.low, {}, draw);
+  }
+  return { chance: chance(game[2] + file.slope * moved() + trees),
+    draws: file.slopes.map(function (s, i) { return chance(game[2] + s * moved(i) + trees); }) };
+}
+/* The path of an arc on a ring of radius r, from and to between 0 and 100. */
+function ringArc(c, r, from, to) {
+  function at(x) { var a = (x / 50 - 0.5) * Math.PI; return (c + r * Math.cos(a)).toFixed(2) + " " + (c + r * Math.sin(a)).toFixed(2); }
+  return "M" + at(from) + "A" + r + " " + r + " 0 " + (to - from > 50 ? 1 : 0) + " 1 " + at(Math.min(to, from + 99.9));
 }
 
 /* ---------- Tired and fresh (pure, tested) ---------- */
@@ -1431,6 +1533,7 @@ if (typeof module !== "undefined" && module.exports) {
     sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
     indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups,
     COMPARE_LEVEL, plainFactor, mainFactors, walkSteps, roundPair, stepWords, askedWords,
+    moveWords, smallTopics, treesSum, readPlayer, lineupStrength, whatIfValues, whatIfChance, ringArc,
     isTired, nightOf, nightCost, nightCounts, nightTable, signed, chanceBy, tiredSwing,
     teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, nameList };
 }
@@ -1579,7 +1682,7 @@ function readAddress() {
   state.help = q.get("help") === "density";
   state.month = /^\d{4}-\d{2}$/.test(q.get("month") || "") ? q.get("month") : null;
   state.date = q.get("date") || null;
-  state.winView = q.get("win") === "steps" ? "steps" : "arrows";
+  state.winView = ["steps", "whatif"].indexOf(q.get("win")) >= 0 ? q.get("win") : "arrows";
   state.player = q.get("player") || null;
   state.lastN = Math.max(1, +q.get("n") || 82);
   state.measure = q.get("measure") === "load" ? "load" : "min";
@@ -1629,7 +1732,7 @@ function syncURL(push) {
   }
   if (state.view === "league") p.set("tab", state.tabLeague);
   if (state.view === "game" && state.date) p.set("date", state.date);
-  if (state.view === "game" && state.winView === "steps") p.set("win", "steps");
+  if (state.view === "game" && state.winView !== "arrows") p.set("win", state.winView);
   if (state.view === "players") {
     if (state.player) p.set("player", state.player);
     if (state.lastN !== 82) p.set("n", state.lastN);
@@ -2039,8 +2142,10 @@ var GLOSSARY = [
   ["Two or more days less rest","Games where the opponent had at least two more rest days than this team."],
   ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
   ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule, and is worked out again seven times a day. Changing Weights does not change it."],
-  ["SHAP contribution","How far one factor pushed this prediction. In the arrows on Game, right helps the home team and left helps the away team; longer means it mattered more. Select an arrow to see its SHAP number. It shows what the model leaned on, not proof that the factor caused the result."],
-  ["Step by step","How the model reached its win chance. It is made of 250 small steps. Each step asks one or two questions about the game and moves the chance a little, up or down. The last dot is the win chance on the card. Most questions come back several times with a different limit, because each step corrects what the ones before it got wrong. A single step says little; the shape of the whole line says more."],
+  ["SHAP contribution","How far one factor pushed this prediction. Under Biggest factors on Game, right helps the home team and left helps the away team; longer means it mattered more. Select an arrow to see its SHAP number. It shows what the model leaned on, not proof that the factor caused the result."],
+  ["Step by step","The route of the model to its win chance, from left to right. Above the middle line your team is the favourite, below it the opponent. Every game starts from two equal teams. Four big moves follow: how strong the teams are, how good the available players are, their scoring margins and who is on a back-to-back. Then come 250 small steps. Each one asks one or two questions about the game and corrects the chance a little. The line ends at the win chance on the card."],
+  ["Player score","A player's impact on winning, from his box scores and from how his team did when he played, this season and last. 75 is an average player and 99 is the top. The light end of the ring is the likely range: the score again with other samples of past games. Box scores miss most of what a player does on defence, so good defenders can score too low."],
+  ["What if","The win chance again with other minutes for the players. When a player plays less, his teammates share his minutes. The likely range comes from working out the player scores and the model again with other samples of past games. It is an estimate for one game, and it does not know what rest does for the next ones."],
   ["Next stretch","Any 3 to 31 days of one team's schedule, compared with the other 29 teams over the same dates. The NBA Cup final counts as a game here."],
   ["Pinch point","A game with at least one of these: two or more fewer rest days than the opponent, a back-to-back, third game in four days, fourth game in six days, away at 1,500 m or higher, two or more time zones east, a trip of 2,500 km or more, or an earliest sleep between 02:00 and 05:59."],
   ["Sleep from","An estimate of the earliest realistic sleep after a game: 2.5 hours of game, one hour afterwards, then a flight straight to the next city at 750 km/h plus 45 minutes on the ground. Shown in the time of the city where they sleep. Not a record of when anyone slept."],
@@ -2066,12 +2171,15 @@ function openGlossary(term) {
     $("glossary-list").innerHTML = rows.length ? rows.map(function (g) {
       return '<div class="gloss-row' + (term && g[0] === term ? " gloss-hit" : "") +
         '"><dt>' + esc(g[0]) + "</dt><dd>" + esc(g[1]) + (g[0] === "Density" || g[0] === "Weights"
-          ? ' <button type="button" class="link-btn inline" data-help>How density works</button>' : "") + "</dd></div>";
+          ? ' <button type="button" class="link-btn inline gloss-see" data-see="Density">How density works</button>'
+          : g[0] === "Tired and fresh" || HELP[HELP_FOR[g[0]] || g[0]] ? ' <button type="button" class="link-btn inline gloss-see" data-see="' + esc(g[0]) + '">See it in a picture</button>' : "") + "</dd></div>";
     }).join("") : '<p class="empty-state">No term matches. Try a shorter search.</p>';
   }
   $("glossary-search").addEventListener("input", draw);
   $("glossary-list").addEventListener("click", function (e) {
-    if (e.target.closest("[data-help]")) openDensityHelp();
+    var see = e.target.closest("[data-see]");
+    if (!see) return;
+    if (see.getAttribute("data-see") === "Tired and fresh") openTiredHelp(); else openHelp(see.getAttribute("data-see"));
   });
   draw();
   if (term) {
@@ -2094,6 +2202,387 @@ function tfDaysHtml(r) {
   return '<div class="tf-team"><p><strong>' + esc(shortName(r.team)) + '</strong> <span class="tf-pill tf-' + (tired ? "tired" : "fresh") + '">' +
     (tired ? "Tired" : "Fresh") + '</span></p><div class="tf-days" role="img" aria-label="' + esc(shortName(r.team) + ", four days before this game: " +
     (said.length ? "played on " + said.join(", ") : "no games")) + '">' + cells + "</div></div>";
+}
+/* ---------- Info windows: one picture for each term ----------
+   Every "i" opens its own window. The picture uses the game on the screen
+   when there is one, with numbers on it that the list below explains. */
+var HELP = {
+  "Win chance": helpWin, "Biggest factors": helpMoved, "Step by step": helpSteps, "What if": helpWhatIf,
+  "Player score": helpScore, "Difficulty": helpDifficulty, "Player load": helpLoad, "Minutes chart": helpMinutes,
+  "Season chart": helpSeason, "Pinch point": helpPinch, "Injury report": helpReport, "Just back": helpBack
+};
+/* Glossary terms that open a window under another name. */
+var HELP_FOR = { "SHAP contribution": "Biggest factors", "Usual week": "Minutes chart", "Seven-game density": "Season chart" };
+/* Text on a picture, and a number that points at a part of it. */
+function hpText(x, y, text, cls, anchor) {
+  return '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '"' + (cls ? ' class="' + cls + '"' : "") + ' text-anchor="' + (anchor || "middle") + '">' + esc(text) + "</text>";
+}
+function hpMark(x, y, n) {
+  return '<g class="hp-mark"><circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="11"/><text x="' + x.toFixed(1) + '" y="' + (y + 4.5).toFixed(1) + '" text-anchor="middle">' + n + "</text></g>";
+}
+function hpRect(x, y, w, h, style, r) {
+  return '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + Math.max(0, w).toFixed(1) + '" height="' + Math.max(0, h).toFixed(1) + '" rx="' + (r || 0) + '" style="' + style + '"/>';
+}
+function hpLine(x1, y1, x2, y2, cls) { return '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + x2 + '" y2="' + y2 + '" class="' + cls + '"/>'; }
+function hpSvg(W, H, label, body) { return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(label) + '">' + body + "</svg>"; }
+function helpKey(list) {
+  return '<ol class="hp-key">' + list.map(function (t) { return "<li><p><b>" + esc(t[0]) + "</b> " + esc(t[1]) + "</p></li>"; }).join("") + "</ol>";
+}
+/* The game the pictures use: the one on the screen in Game, otherwise the
+   team's next one. p is its prediction, if there is one. */
+function helpCtx() {
+  if (!state.computed) return {};
+  var g = helpGame(); if (!g) return {};
+  var p = winFor(g);
+  return { g: g, p: p, us: shortName(g.team), them: shortName(g.opponent) };
+}
+/* w: { title, lead, html, pics: [function (width) -> svg], extra } */
+function openHelp(key) {
+  key = HELP_FOR[key] || key;
+  if (key === "Density") return openDensityHelp();
+  if (!HELP[key]) return openGlossary(key);
+  var w = HELP[key](helpCtx());
+  openModal('<div class="help hp"><h2 class="modal-title">' + esc(w.title || key) + '</h2><p class="lead">' + esc(w.lead) + "</p>" + w.html +
+    '<div class="help-actions">' + (w.extra ? '<button type="button" class="btn" id="hp-extra">' + esc(w.extra[0]) + "</button>" : "") +
+    '<button type="button" class="btn btn-ghost" id="hp-terms">All terms</button></div></div>', w.title || key);
+  $("modal").scrollTop = 0;
+  $("hp-terms").addEventListener("click", function () { openGlossary(); });
+  if (w.extra) $("hp-extra").addEventListener("click", w.extra[1]);
+  (w.pics || []).forEach(function (draw, i) {
+    var el = document.querySelector('.hp-pic[data-pic="' + i + '"]');
+    if (el) el.innerHTML = draw(Math.floor(el.clientWidth));
+  });
+  if (w.after) w.after();
+}
+function hpPic(i) { return '<div class="hp-pic" data-pic="' + i + '"></div>'; }
+
+/* ----- Win chance ----- */
+function helpWin(c) {
+  var mine = c.p ? winPct(c.p, c.g.is_home) : 60, us = c.p ? c.us : "Your team", them = c.p ? c.them : "the other team", low = Math.min(mine, 100 - mine);
+  var under = mine >= 50 ? them : us;
+  return { lead: "If this game were played 100 times, " + us + " would win about " + mine + " of them.",
+    html: hpPic(0) + '<p class="hp-legend"><span><i style="background:var(--text)"></i>' + esc(us) + " wins " + mine + '</span><span><i style="background:var(--tan)"></i>' + esc(them) + " wins " + (100 - mine) + "</span></p>" +
+      "<p>" + esc(low >= 45 ? "That is close to a coin flip." : low >= 30 ? "So a win for " + under + " would not be a big surprise. It happens about " + Math.round(low / 10) + " times in 10."
+        : "It still leaves " + under + " about " + low + " wins in 100.") + "</p>" +
+      "<h3>Is it right as often as it says?</h3>" + '<div class="hp-pic" id="hp-cal"><p class="muted">Loading…</p></div>' +
+      "<h3>Good to know</h3><ul><li>It is only for each team’s next game, because form and injuries change after every game.</li>" +
+      "<li>It uses how strong the teams are, which players are available and the schedule.</li><li>It is worked out again seven times a day. Changing Weights does not change it.</li></ul>",
+    pics: [function (W) {
+      var cols = 20, gap = W < 420 ? 3 : 5, s = (W - gap * (cols - 1)) / cols, b = "";
+      for (var i = 0; i < 100; i++) b += hpRect(Math.floor(i / 5) * (s + gap), (i % 5) * (s + gap), s, s, "fill:" + (i < mine ? "var(--text)" : "var(--tan)"), 2);
+      return hpSvg(W, 5 * s + 4 * gap, us + " wins " + mine + " of 100 games", b);
+    }],
+    extra: ["How good is it?", function () { closeModal(); if ($("model-link")) $("model-link").click(); }],
+    after: function () {
+      if (!$("model-link")) $("hp-extra").remove();
+      fetchJSON(WIN_BASE + "model-card.json", 15000).then(function (card) {
+        var el = $("hp-cal"); if (!el) return;
+        el.innerHTML = calPicture(card.calibration, Math.floor(el.clientWidth));
+        el.insertAdjacentHTML("afterend", helpKey([["Each dot is a group of past games", "with a similar win chance."],
+          ["On the line,", "the model was right as often as it said. When it says 70%, the home team wins about 7 times in 10."]]));
+      }).catch(function () { if ($("hp-cal")) $("hp-cal").innerHTML = '<p class="muted">This picture could not be loaded.</p>'; });
+    } };
+}
+function calPicture(rows, W) {
+  var H = 250, L = 44, R = 14, T = 16, B = 44, lo = 10, hi = 90;
+  function x(v) { return L + (W - L - R) * (v - lo) / (hi - lo); }
+  function y(v) { return H - B - (H - T - B) * (v - lo) / (hi - lo); }
+  var b = "", last = rows[rows.length - 2];
+  [10, 30, 50, 70, 90].forEach(function (v) { b += hpLine(L, y(v), W - R, y(v), "hp-grid") + hpText(L - 8, y(v) + 4, v + "%", "", "end") + hpText(x(v), H - B + 19, v + "%"); });
+  b += hpLine(x(lo), y(lo), x(hi), y(hi), "hp-dash") + hpText((L + W - R) / 2, H - 6, "The model said") + hpText(L + 8, T + 2, "The home team won", "", "start");
+  rows.forEach(function (r) { b += '<circle cx="' + x(100 * r.said) + '" cy="' + y(100 * r.was) + '" r="7" style="fill:var(--text)"/>'; });
+  b += hpMark(x(100 * rows[1].said) + 22, y(100 * rows[1].was) + 16, 1) + hpMark(x(80), y(80) - 24 < T + 12 ? T + 26 : y(80) - 24, 2);
+  return hpSvg(W, H, "What the model said against what happened, " + rows.map(function (r) { return Math.round(100 * r.said) + "% said, " + Math.round(100 * r.was) + "% won"; }).join("; "), b);
+}
+
+/* ----- Biggest factors ----- */
+function helpMoved(c) {
+  var rows, H = "The home team", A = "The visitors", mineUp = true, real = c.p && state.predictions;
+  if (real) {
+    H = shortName(c.g.is_home ? c.g.team : c.g.opponent); A = shortName(c.g.is_home ? c.g.opponent : c.g.team); mineUp = c.g.is_home;
+    rows = mainFactors(forceRows(state.predictions.factors, c.p), 3).map(function (r) {
+      return { words: plainFactor(r.key, r.raw, H, A) || [r.name, r.value], v: r.shap }; });
+  } else rows = [{ words: [H + " is stronger", "80 Elo"], v: 0.4 }, { words: [H + " played yesterday", ""], v: -0.2 }];
+  var max = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.v); }).concat([1e-4])), top = rows[0];
+  var two = '<i class="hn">2</i>';
+  function side(name, isHome) { return real ? twoLabels("Helps " + name, isHome === c.g.is_home ? c.g.team : c.g.opponent) : "Helps " + esc(name.toLowerCase()); }
+  return { lead: "Which facts pushed the win chance the most, and towards which team.",
+    html: '<div class="force hp-force" role="img" aria-label="' + esc(rows.map(function (r) { return r.words[0] + ", helps " + (r.v >= 0 ? H : A); }).join("; ")) + '">' + rows.map(function (r, i) {
+        var up = r.v >= 0, w = 50 * Math.abs(r.v) / max;
+        return '<div class="force-row"><span class="force-name">' + (i ? "" : '<b class="hn">1</b> ') + esc(r.words[0]) + (r.words[1] ? "<small>" + esc(r.words[1]) + "</small>" : "") + "</span>" +
+          '<span class="force-track"><i class="force-arrow ' + (up ? "force-up " : "force-down ") + (up === mineUp ? "force-mine" : "force-theirs") + '" style="width:' + w.toFixed(1) + '%"></i>' +
+          (i ? "" : '<b class="hn" style="' + (up ? "right" : "left") + ':16px;">3</b>') + "</span></div>";
+      }).join("") + '<div class="force-axis"><span></span><span class="force-ends"><b>' + (top.v < 0 ? two : "") + "← " + side(A, false) + "</b><b>" + side(H, true) + " →" + (top.v < 0 ? "" : two) + "</b></span></div></div>" +
+      helpKey([["What the model saw.", (real ? "Here: " : "For example: ") + top.words[0] + (top.words[1] ? ", " + top.words[1] : "") + "."],
+        ["The side of the arrow", "is the team it helps. Right is always the home team, left the visitors."],
+        ["The length", "is how much it mattered. The longest arrow mattered most in this game."]]) +
+      "<h3>Good to know</h3><ul><li>Black is your team and tan is the opponent.</li><li>Tap an arrow to see its exact number, called a SHAP value.</li>" +
+      "<li>The arrows show what the model used. They do not prove that it decides the game.</li></ul>" };
+}
+
+/* ----- Step by step ----- */
+function helpSteps(c) {
+  var all, k = 4, us = c.us || "Your team", them = c.them || "The opponent", real = STEP.path && c.g && state.view === "game" && state.winView === "steps";
+  if (real) { k = STEP.path.first.length; all = []; for (var i = 0; i <= stepLast(); i++) all.push(stepChance(i, c.g.is_home)); }
+  else { all = [44, 47, 52, 58, 58]; for (var j = 1; j <= 50; j++) all.push(58 - 3 * j / 50); }
+  var end = Math.round(all[all.length - 1]);
+  return { lead: "How the model got to its win chance, one thing at a time. Read it from left to right.",
+    html: hpPic(0) + helpKey([["Above the middle line", us + " is the favourite. Below it, " + them + " is."],
+      ["Each open dot", "is where the chance stood after one big question: how strong the teams are, who can play, who wins by more and who played yesterday."],
+      ["The last part", "is 250 small steps. Each asks one or two questions and corrects the chance a little."],
+      ["The end of the line", "is the win chance on the card" + (real ? ", " + end + "%." : ".")]]) +
+      "<h3>Good to know</h3><ul><li>Every game starts from two equal teams, where the home team wins a bit more than half the time.</li>" +
+      "<li>Press Play to go through it, or drag along the line.</li><li>The order matters a little. With another order each move would be slightly different, but the end would be the same.</li></ul>",
+    pics: [function (W) {
+      var H = 210, L = 8, R = 16, T = 8, B = 8, far = Math.max.apply(null, all.map(function (v) { return Math.abs(v - 50); })), half = Math.max(9, far * 1.35), n = all.length - 1;
+      function x(i) { return L + (W - L - R) * (i <= k ? i * 0.17 : k * 0.17 + (1 - k * 0.17) * (i - k) / (n - k)); }
+      function y(v) { return T + (H - T - B) * (50 + half - v) / (2 * half); }
+      var pts = [[x(0), y(all[0])]], mid = y(50);
+      for (var i = 1; i <= k; i++) for (var t = 1; t <= 12; t++) { var u = t / 12; pts.push([x(i - 1) + (x(i) - x(i - 1)) * u, y(all[i - 1] + (all[i] - all[i - 1]) * u * u * (3 - 2 * u))]); }
+      for (i = k + 1; i <= n; i++) pts.push([x(i), y(all[i])]);
+      var d = pts.map(function (q) { return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("L");
+      var b = '<defs><clipPath id="hp-up"><rect width="' + W + '" height="' + mid + '"/></clipPath><clipPath id="hp-down"><rect y="' + mid + '" width="' + W + '" height="' + (H - mid) + '"/></clipPath></defs>' +
+        hpRect(L, T, W - L - R, mid - T, "fill:#f7f3ea") + hpRect(L, mid, W - L - R, H - B - mid, "fill:#f3ead9");
+      ["up", "down"].forEach(function (s) { b += '<g clip-path="url(#hp-' + s + ')" class="walk-' + s + '"><path class="walk-area" d="M' + x(0) + " " + mid + "L" + d + "L" + x(n) + " " + mid + 'Z"/><path class="walk-line" d="M' + d + '"/></g>'; });
+      b += hpLine(L, mid, W - R, mid, "walk-mid");
+      for (i = 0; i <= k; i++) b += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(all[i]) + '" r="4.5"/>';
+      b += '<circle class="walk-end ' + (all[n] < 50 ? "theirs" : "mine") + '" cx="' + x(n) + '" cy="' + y(all[n]) + '" r="6.5"/>';
+      function off(i, dy) { var at = y(all[i]) + (all[i] >= 50 ? -dy : dy); return at < T + 12 ? y(all[i]) + dy : at > H - B - 12 ? y(all[i]) - dy : at; }
+      var m = Math.round((k + n) / 2);
+      return hpSvg(W, H, "The line of the win chance, from " + Math.round(all[0]) + "% to " + end + "%", b + hpText(L + 36, T + 22, us, "hp-strong", "start") + hpText(L + 36, H - B - 12, them, "hp-strong", "start") +
+        hpMark(L + 18, T + 17, 1) + hpMark(x(2), off(2, 24), 2) + hpMark(x(m), off(m, 24), 3) + hpMark(x(n) - 6, off(n, 27), 4));
+    }] };
+}
+
+/* ----- What if ----- */
+function helpWhatIf(c) {
+  return { lead: "Change a player’s minutes and see what the model expects from that game.",
+    html: "<h3>His teammates share the minutes</h3>" + hpPic(0) + '<p>A game has 240 minutes for each team. When one player plays less, the others play more. If they are not as good, the chance goes down.</p>' +
+      "<h3>How to read the result</h3>" + hpPic(1) + helpKey([["The black bar", "is the new win chance, here 52%."], ["The white line", "is the chance with the usual minutes, here 60%."],
+        ["The grey band", "is where the new chance most likely is. A wide band means the model is less sure."]]) +
+      "<h3>Good to know</h3><ul><li>A change of one or two points means little.</li><li>It is about this game only. It does not know what rest does for the next ones.</li>" +
+      "<li>It assumes that every minute counts the same. Real games do not always work like that.</li></ul>",
+    pics: [function (W) {
+      var L = W < 420 ? 82 : 110, full = W - L - 4, H = 116, b = "";
+      function row(y, name, star, label) {
+        var a = full * star / 80;
+        b += hpText(0, y + 23, name, "hp-strong", "start") + hpRect(L, y, a, 36, "fill:var(--text)", 4) + hpRect(L + a + 3, y, full - a - 3, 36, "fill:var(--tan)", 4) +
+          hpText(L + a / 2, y + 23, String(star), "hp-on") + hpText(L + a + (full - a) / 2, y + 23, label);
+      }
+      row(0, "Usually", 32, "Teammates"); row(50, "What if", 24, "Teammates, 8 more");
+      b += hpText(L, 108, "The star’s minutes", "", "start");
+      return hpSvg(W, H, "A star goes from 32 to 24 minutes and his teammates play the other 8", b);
+    }, function (W) {
+      function x(v) { return W * v / 100; }
+      var b = hpRect(0, 34, W, 18, "fill:var(--tan)", 5) + hpRect(0, 34, x(52), 18, "fill:var(--text)", 5) + hpRect(x(47), 39, x(8), 8, "fill:#8b8a80", 4) +
+        hpRect(x(60) - 2, 28, 4, 30, "fill:var(--card);stroke:var(--text);stroke-width:1.5", 2);
+      return hpSvg(W, 92, "New chance 52%, usual chance 60%, likely range 47 to 55%", b + hpMark(x(22), 43, 1) + hpMark(x(60), 13, 2) + hpMark(x(51), 76, 3) + hpLine(x(51), 54, x(51), 65, "hp-lead"));
+    }] };
+}
+
+/* ----- Player score ----- */
+function helpScore(c) {
+  if (WHAT.status !== "ready" && WHAT.status !== "failed" && c.p) loadPlayers();
+  var file = WHAT.status === "ready" ? WHAT.file : null, game = file && c.p ? file.games[c.p.id] : null, all = [], who = null, mine = [], theirs = [];
+  if (file) Object.keys(file.games).forEach(function (id) { ["home", "away"].forEach(function (s) { all = all.concat(shownPlayers(file.games[id][s])); }); });
+  if (game) {
+    mine = shownPlayers(game[c.g.is_home ? "home" : "away"]); theirs = shownPlayers(game[c.g.is_home ? "away" : "home"]);
+    who = mine.concat(theirs).filter(function (p) { return p.usual >= 24 && p.score < 95 && p.hi - p.score >= 1 && p.score - p.lo >= 1; }).sort(function (a, b) { return b.score - a.score; })[0] || mine[0];
+  }
+  var ex = who || { name: "a player", score: 85, lo: 82, hi: 88 }, v = all.map(function (p) { return p.score; }).sort(function (a, b) { return a - b; });
+  function q(f) { return v[Math.floor((v.length - 1) * f)]; }
+  return { lead: "One number for how much a player helps his team win. 75 is an average player and 99 is the top.",
+    html: hpPic(0) + helpKey([["The number", "is his score" + (who ? ". This is " + who.name + ", " + who.score + "." : ".")],
+        ["The dark ring", "fills up with the score, like a battery."],
+        ["The light end", "is the likely range, here " + ex.lo + " to " + ex.hi + ". It is shorter for players we have seen in many games."]]) +
+      (v.length ? "<h3>Where players land</h3>" + hpPic(1) + "<p>Most players score between " + q(0.1) + " and " + q(0.9) + ". Ten points more is worth about 5 points on the scoreboard over a full game.</p>" : "") +
+      '<h3>What goes into it</h3><div class="hp-tiles hp-three"><div><b>Box scores</b><p>Points, shots, rebounds, assists, steals, blocks, fouls and turnovers, for each minute he plays.</p></div>' +
+      "<div><b>His team’s results</b><p>How the games went when he played a lot and when he did not, and who he played with and against.</p></div>" +
+      "<div><b>Newer games first</b><p>This season counts more than last season. With few games, the score stays closer to a bench player.</p></div></div>" +
+      '<h3>What it misses</h3><p class="help-flag">Box scores show little of what a player does on defence, so good defenders can score too low. It is his impact on winning, not a full verdict on how good he is.</p>',
+    pics: [function (W) {
+      var H = 178, cx = W / 2, cy = 89, r = 68;
+      function arc(a, b, cls) { return '<path class="' + cls + '" d="' + ringArc(0, r, a, b) + '" transform="translate(' + cx + " " + cy + ')"/>'; }
+      function at(p, rr) { var a = (p / 50 - 0.5) * Math.PI; return [cx + rr * Math.cos(a), cy + rr * Math.sin(a)]; }
+      var m3 = at((ex.lo + ex.hi) / 2, r + 24), m2 = at(35, r + 24);
+      return hpSvg(W, H, "Score " + ex.score + ", likely " + ex.lo + " to " + ex.hi, '<g class="hp-ring"><circle cx="' + cx + '" cy="' + cy + '" r="' + r + '"/>' + arc(ex.lo - 0.5, ex.hi, "ring-maybe") + arc(0, ex.lo, "") + "</g>" +
+        hpText(cx, cy + 18, String(ex.score), "hp-big") + hpMark(cx, cy - 36, 1) + hpMark(m2[0], m2[1], 2) + hpMark(m3[0], m3[1], 3));
+    }, function (W) {
+      /* one small dot for each player, stacked by score */
+      var lo = Math.min(48, v[0]), step = (W - 24) / (100 - lo), dot = Math.min(4, step / 2 - 0.4), n = {}, top = 0, b = "", ids = {};
+      v.forEach(function (s) { n[s] = (n[s] || 0) + 1; top = Math.max(top, n[s]); });
+      var gap = Math.min(2 * dot + 1, 110 / top), base = 44 + top * gap, x = function (s) { return 12 + (s - lo) * step; };
+      mine.forEach(function (p) { ids[p.id] = 1; }); theirs.forEach(function (p) { ids[p.id] = 2; }); n = {};
+      all.slice().sort(function (a, z) { return (ids[z.id] || 0) - (ids[a.id] || 0); }).forEach(function (p) {
+        n[p.score] = (n[p.score] || 0) + 1;
+        b += '<circle cx="' + x(p.score).toFixed(1) + '" cy="' + (base - (n[p.score] - 0.5) * gap).toFixed(1) + '" r="' + dot.toFixed(1) + '" style="fill:' + (ids[p.id] === 1 ? "var(--text)" : ids[p.id] === 2 ? "var(--theirs)" : "#e0d5c2") + '"/>'; });
+      b += hpLine(4, base + 2, W - 4, base + 2, "walk-mid") + hpLine(x(75), 22, x(75), base + 2, "hp-dash") + hpText(x(75) - 8, 30, "Average, 75", "hp-strong", "end");
+      [50, 60, 70, 80, 90, 99].forEach(function (s) { b += hpText(Math.min(W - 10, x(s)), base + 20, String(s)); });
+      var best = mine.concat(theirs).sort(function (a, z) { return z.score - a.score; })[0];
+      if (best) b += hpText(W - 4, 30, (W < 420 ? best.name.replace(/^\S+ /, "") : best.name) + ", " + best.score, "hp-strong", "end") + hpLine(x(best.score), 38, x(best.score), base - n[best.score] * gap - 3, "hp-lead");
+      return hpSvg(W, base + 28, "Scores of " + v.length + " players", b) + (mine.length ? '<p class="hp-legend"><span><i class="round" style="background:var(--text)"></i>' + esc(c.us) + '</span><span><i class="round" style="background:var(--theirs)"></i>' + esc(c.them) + '</span><span><i class="round" style="background:#e0d5c2"></i>Other teams</span></p>' : "");
+    }].slice(0, v.length ? 2 : 1),
+    after: function () {
+      if (file || WHAT.status === "failed" || !c.p) return;
+      var tries = 0; (function wait() {
+        if ($("modal-backdrop").classList.contains("hidden") || !document.querySelector(".hp-ring") || tries++ > 60) return;
+        if (WHAT.status === "loading") return setTimeout(wait, 150);
+        if (WHAT.status === "ready") openHelp("Player score");
+      })();
+    } };
+}
+
+/* ----- Difficulty ----- */
+function helpDifficulty(c) {
+  var tri = state.view === "game" && state.whyTeam, row = c.g;
+  if (!row) return { lead: "How hard one game is for one team. 50 is an average game.", html: "" };
+  if (tri && tri === c.g.opponent) row = oppRow(c.g) || row;
+  var d = gameDifficulty(row, null), up = 0, down = 0, big = null, ease = null;
+  d.factors.forEach(function (f) { if (f.value > 0) { up += f.value; if (!big || f.value > big.value) big = f; } if (f.value < 0) { down -= f.value; if (!ease || f.value < ease.value) ease = f; } });
+  function n(v) { return fmt(v, Math.round(v * 10) % 10 ? 1 : 0); }
+  return { lead: "How hard one game is for one team. 50 is an average game, and higher is harder.",
+    html: "<h3>Example: " + esc(shortName(row.team)) + " " + esc(fixtureLabel(row)) + "</h3>" + hpPic(0) +
+      '<div class="hp-sum"><span><b>50</b>average game</span><i>+</i><span class="hard"><b>' + n(up) + '</b>makes it harder</span><i>\u2212</i><span class="easy"><b>' + n(down) + "</b>makes it easier</span><span class=\"hp-eq\"><i>=</i><span><b>" + d.score + "</b>" + esc(d.band.toLowerCase()) + "</span></span></div>" +
+      "<h3>How to read the bars</h3>" + '<div class="factor-list hp-bars">' + [[big, "bar-hard", 1], [ease, "bar-easy", 2]].filter(function (x) { return x[0]; }).map(function (x) {
+        return '<div class="factor-row"><span><b class="hn">' + x[2] + "</b> " + esc(x[1] === "bar-hard" ? "Harder" : "Easier") + '</span><span class="factor-track"><i class="' + x[1] + '" style="width:' + Math.min(100, Math.abs(x[0].value) * 9) + '%"></i></span><strong>' + (x[0].value > 0 ? "+" : "\u2212") + n(Math.abs(x[0].value)) + "</strong></div>"; }).join("") + "</div>" +
+      helpKey([["Red bars", "add to the difficulty: a stronger opponent, less rest, playing away, a long trip or altitude."], ["Blue bars", "take away from it. The longer the bar, the bigger the effect."]]) +
+      "<h3>Density or difficulty?</h3>" + '<div class="hp-tiles"><div><b>Density</b><p>Only the schedule: rest, home or away, and travel. It does not know the opponent.</p></div><div><b>Difficulty</b><p>The schedule and the opponent: how strong they are and how they are playing.</p></div></div>' +
+      '<p class="note">It is not a win probability. The points for each part are set by hand, not learned from results.</p>',
+    pics: [function (W) {
+      var lo = 20, hi = 80, y = 46;
+      function x(v) { return 8 + (W - 16) * (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo); }
+      var b = '<defs><linearGradient id="hp-hard"><stop offset="0" stop-color="#84b0c7"/><stop offset=".5" stop-color="#f3ead9"/><stop offset="1" stop-color="#de806a"/></linearGradient></defs>' +
+        hpRect(8, y, W - 16, 16, "fill:url(#hp-hard);stroke:var(--border)", 8) + hpLine(x(50), y - 3, x(50), y + 24, "walk-mid") + hpText(x(50), y + 40, "50, average") + hpText(8, y + 40, "Easier", "", "start") + hpText(W - 8, y + 40, "Harder", "", "end");
+      var at = Math.max(56, Math.min(W - 56, x(d.score)));
+      return hpSvg(W, 92, "Difficulty " + d.score + " on a scale where 50 is average", b + '<circle cx="' + x(d.score) + '" cy="' + (y + 8) + '" r="11" style="fill:var(--text);stroke:var(--card);stroke-width:3"/>' + hpText(at, 24, d.score + ", " + d.band.toLowerCase(), "hp-mid"));
+    }] };
+}
+
+/* ----- Player load ----- */
+function helpLoad() {
+  var rest = [["0 days", 5], ["1 day", 4], ["2", 3.5], ["3", 2], ["4", 1.5], ["5+", 1]];
+  return { lead: "How much a player did in one game, given how much rest he had before it. 0 to 100.",
+    html: "<h3>The same 36 minutes</h3>" + hpPic(0) + helpKey([["On a back-to-back", "36 minutes score 75."], ["After five days off or more,", "the same 36 minutes score 15."]]) +
+      '<h3>How it is worked out</h3><div class="hp-sum"><span><b>36</b>minutes</span><i>\u00d7</i><span><b>5</b>for no rest day</span><i>\u00f7</i><span><b>240</b>the most it can be</span><span class="hp-eq"><i>=</i><span><b>75%</b>load 75</span></span></div>' +
+      "<h3>Good to know</h3><ul><li>It counts the player’s own rest days, not the team’s. If he sat out the last game, he had more rest.</li>" +
+      "<li>100 means 48 minutes with no rest day.</li><li>Travel and injuries are not in it. It is how much he played, not his injury risk.</li></ul>",
+    pics: [function (W) {
+      var H = 210, B = 40, T = 24, w = W / rest.length, b = hpLine(0, H - B, W, H - B, "walk-mid");
+      rest.forEach(function (r, i) {
+        var v = 36 * r[1] / 240 * 100, h = (H - B - T) * v / 75, x = i * w + w * 0.14;
+        b += hpRect(x, H - B - h, w * 0.72, h, "fill:" + (i ? "var(--tan)" : "var(--text)"), 3) + hpText(x + w * 0.36, H - B - h - 7, fmt(v, v % 1 ? 1 : 0), "hp-strong") + hpText(x + w * 0.36, H - B + 17, r[0]);
+      });
+      return hpSvg(W, H, "Load of 36 minutes by rest days: 75, 60, 52.5, 30, 22.5 and 15", b + hpText(W / 2, H - 4, "Rest days before the game") + hpMark(w * 0.5, H - B - 22, 1) + hpMark(w * 5.5, H - B - (H - B - T) * 0.2 - 38, 2));
+    }] };
+}
+
+/* ----- The chart of one player's minutes ----- */
+function helpMinutes() {
+  var m = [31, 35, 28, 33, 36, 30, 34, 27, 35, 32, 37, 38, 36, 39], tired = { 3: 1, 7: 1, 12: 1 };
+  return { title: "Minutes", lead: "Every bar is one game. It shows if a player is doing more than he usually does.",
+    html: '<p class="note">Example</p>' + hpPic(0) + helpKey([["Dark bars", "are the last seven days."], ["The grey band", "is close to his average. A bar above it is more than usual, a bar below it is less."], ["A red dot", "means he also played the day before."]]) +
+      "<h3>Last seven days against his usual week</h3>" + hpPic(1) + "<p>His usual week is the four weeks before that, divided by four. A longer dark bar means he is playing more than he is used to.</p>" +
+      '<p class="note">A player who is out shows no minutes in the last seven days. This is how much he played, not his injury risk.</p>',
+    pics: [function (W) {
+      var H = 200, L = 30, T = 22, B = 10, w = (W - L) / m.length, b = "";
+      function y(v) { return H - B - (H - B - T) * v / 48; }
+      [0, 24, 48].forEach(function (v) { b += hpLine(L, y(v), W, y(v), "hp-grid") + hpText(L - 7, y(v) + 4, String(v), "", "end"); });
+      b += hpRect(L, y(35.5), W - L, y(32) - y(35.5), "fill:#d9d6cc;opacity:.75");
+      m.forEach(function (v, i) { b += hpRect(L + i * w + 2, y(v), w - 4, y(0) - y(v), "fill:" + (i > 9 ? "var(--text)" : "var(--tan)"), 2) + (tired[i] ? '<circle cx="' + (L + (i + 0.5) * w) + '" cy="' + (y(v) - 8) + '" r="4" style="fill:var(--red)"/>' : ""); });
+      return hpSvg(W, H, "Minutes in 14 games, the last four in the last seven days", b + hpMark(L + 11.5 * w, y(14), 1) + hpMark(L + 13, y(33.5), 2) + hpMark(L + 7.5 * w, y(27) - 27, 3));
+    }, function (W) {
+      var L = W < 420 ? 112 : 130, f = W - L - 62;
+      return hpSvg(W, 62, "Last seven days 150 minutes, usual week 129", hpText(0, 19, "Last seven days", "hp-strong", "start") + hpRect(L, 4, f, 20, "fill:var(--text)", 4) + hpText(W, 19, "150 min", "hp-strong", "end") +
+        hpText(0, 51, "Usual week", "hp-strong", "start") + hpRect(L, 36, f * 129 / 150, 20, "fill:var(--tan)", 4) + hpText(W, 51, "129 min", "hp-strong", "end"));
+    }] };
+}
+
+/* ----- The season chart ----- */
+function helpSeason(c) {
+  var rows = c.g ? teamRows().slice().sort(function (a, b) { return a._ms - b._ms; }) : [], n = state.rolling || 7, i = c.g ? rows.indexOf(c.g) : -1;
+  /* sixteen games with the hardest one near the middle, so there is something to see */
+  var hard = rows.reduce(function (a, r, j) { return j >= n + 6 && j < rows.length - 7 && (a < 0 || r.index > rows[a].index) ? j : a; }, -1);
+  if (hard < 0) hard = Math.max(0, i);
+  var from = Math.max(0, Math.min(rows.length - 16, hard - 8)), cut = rows.slice(from, from + 16);
+  function mean(j) { if (j < n - 1) return null; var s = 0; for (var k = 0; k < n; k++) s += rows[j - k].index; return s / n; }
+  return { title: "How the season builds", lead: "Every bar is one game. High red bars are hard nights on the schedule, low blue bars are easy ones.",
+    html: '<p class="note">Sixteen games of ' + esc(c.us || "a team") + ", " + (cut.length ? fmtDate(cut[0].game_date_local) + " to " + fmtDate(cut[cut.length - 1].game_date_local) : "") + "</p>" + hpPic(0) +
+      helpKey([["The height and the colour", "are the density of that game, 0 to 100. A typical game is about 38. Games of " + HOT + " or more show their number."], ["The black line", "is the average of the last " + n + " games. When it climbs, the schedule is getting harder."],
+        ["A black square", "means the team also played the day before."]]) +
+      '<p class="note">It is only the schedule. It does not know who the opponent is or how tired a player feels.</p>',
+    extra: ["How density works", function () { openDensityHelp(); }],
+    pics: [function (W) {
+      var H = 236, L = 32, T = 26, B = 30, w = (W - L) / cut.length, b = "";
+      function y(v) { return H - B - (H - B - T) * v / 100; }
+      [0, 50, 100].forEach(function (v) { b += hpLine(L, y(v), W, y(v), "hp-grid") + hpText(L - 7, y(v) + 4, String(v), "", "end"); });
+      var line = [], tired = -1;
+      cut.forEach(function (r, j) {
+        b += hpRect(L + j * w + 2, y(r.index), w - 4, y(0) - y(r.index), "fill:" + tileColor(r.index), 2);
+        if (r.index >= HOT) b += hpText(L + (j + 0.5) * w, y(r.index) - 6, String(r.index), "hp-strong");
+        if (isTired(r.profile)) { if (tired < 0) tired = j; b += hpRect(L + (j + 0.5) * w - 4, H - B + 7, 8, 8, "fill:var(--text)"); }
+        var m = mean(from + j); if (m != null) line.push([L + (j + 0.5) * w, y(m)]);
+      });
+      b += '<path d="M' + line.map(function (q) { return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("L") + '" class="hp-avg"/>';
+      var h = hard - from, top = cut[h].index, two = line[line.length - 3] || line[0];
+      b += hpMark(L + (h + 0.5) * w, y(top / 2), 1) + (two ? hpMark(two[0], two[1] - 22, 2) : "");
+      /* the number goes next to a square that has room on its right */
+      cut.forEach(function (r, j) { if (isTired(r.profile) && j < cut.length - 2) tired = j; });
+      if (tired >= 0) b += hpMark(L + (tired + 0.5) * w + (tired < cut.length - 2 ? 19 : -19), H - B + 11, 3);
+      return hpSvg(W, H, "Density of sixteen games with the average of " + n, b);
+    }] };
+}
+
+/* ----- Pinch points ----- */
+function helpPinch() {
+  function days(s) { return '<span class="hp-days">' + s.split("").map(function (d) { return '<i class="' + (d === "x" ? "on" : "") + '"></i>'; }).join("") + "</span>"; }
+  var t = [[days("xx"), "Back-to-back", "A game the day after a game."], [days("xx.x"), "Third game in four days", "It can also be a back-to-back."], [days("x.xx.x"), "Fourth game in six days", ""],
+    ["<strong>2+ days</strong>", "Less rest than them", "The opponent had at least two more rest days."], ["<strong>2,500 km</strong>", "A long trip in", "This far or more."],
+    ["<strong>2+ hours</strong>", "Time zones east", "The clock jumps forward, so nights get shorter."], ["<strong>1,500 m</strong>", "Altitude", "Away at this height or higher. In practice, Denver."],
+    ["<strong>02:00</strong>", "A late night", "The earliest sleep is 02:00 or later, after the flight."]];
+  return { lead: "A game where the schedule makes things harder in at least one of these eight ways.",
+    html: '<div class="hp-tiles hp-pinch">' + t.map(function (x) { return '<div><div class="hp-top">' + x[0] + "</div><b>" + x[1] + "</b>" + (x[2] ? "<p>" + x[2] + "</p>" : "") + "</div>"; }).join("") + "</div>" +
+      '<p class="hp-legend"><span><i style="background:var(--text)"></i>Game</span><span><i style="background:var(--line);border:1px solid var(--tan)"></i>Day off</span></p>' +
+      '<p class="note">One game can have several of these. They describe the schedule, not how a player feels.</p>' };
+}
+
+/* ----- Injury report ----- */
+function helpReport() {
+  function row(fill, name, text) {
+    return '<div class="hp-status"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><circle cx="17" cy="17" r="15" style="fill:var(--card);stroke:var(--red);stroke-width:2"/>' +
+      (fill === 1 ? '<circle cx="17" cy="17" r="15" style="fill:var(--red)"/>' : '<path d="M17 2A15 15 0 0 0 17 32Z" style="fill:var(--red)"/>') + "</svg><p><b>" + name + "</b> " + text + "</p></div>";
+  }
+  return { lead: "The NBA’s official list of who may miss a game. Teams can change it until tip-off.",
+    html: "<h3>Which version the app uses</h3>" + hpPic(0) + "<p>Before the game you see the newest list. After it, the app keeps the last one before tip-off, because that one says who really played.</p>" +
+      "<h3>What each word means</h3>" + row(1, "Out.", "He does not play.") + row(1, "Doubtful.", "He probably does not play. Difficulty counts him as a missing player.") + row(0, "Questionable.", "It could go either way. Difficulty counts him as half a player.") +
+      '<p class="note">Win chance counts only players who are Out. Until a team sends its list for a game, the app shows the one of its last game and says so.</p>',
+    pics: [function (W) {
+      var y = 52, L = 14, R = W - 14, tip = L + (R - L) * 0.82, b = hpLine(L, y, R, y, "walk-mid");
+      [0.06, 0.3, 0.54, 0.72].forEach(function (f, i) { var x = L + (R - L) * f, on = i === 3; b += '<circle cx="' + x + '" cy="' + y + '" r="' + (on ? 10 : 7) + '" style="fill:' + (on ? "var(--red)" : "var(--tan)") + '"/>'; if (on) b += hpText(x, y - 22, "The app keeps this one", "hp-strong", W < 420 ? "end" : "middle"); });
+      b += hpLine(tip, y - 26, tip, y + 26, "hp-tip") + hpText(tip, y + 44, "Tip-off", "hp-strong") + hpText(L, y + 30, "Earlier versions", "", "start");
+      return hpSvg(W, 102, "Several versions of the report; the last one before tip-off is kept", b);
+    }] };
+}
+
+/* ----- Just back ----- */
+function helpBack() {
+  /* 28 days: o played, x missed, . no game */
+  var s = "o..o.o..oo..o.xx.x.o..o.o.oo".split(""), a = s.indexOf("x"), z = s.lastIndexOf("x"), back = s.indexOf("o", z);
+  return { lead: "A regular who missed up to a week with an injury in the last four weeks and is playing again.",
+    html: '<p class="note">Example: four weeks of one player</p>' + hpPic(0) + '<p class="hp-legend"><span><i class="round" style="background:var(--text)"></i>Played</span><span><i class="round" style="background:var(--card);border:2px solid var(--red)"></i>Missed, injured</span><span><i class="round" style="background:var(--line)"></i>No game</span></p>' +
+      helpKey([["He misses games with an injury,", "for a week or less."], ["He plays again.", "From here the app lists him as just back, until four weeks have gone by."]]) +
+      "<h3>Who counts</h3><ul><li>Players who usually play 15 minutes a game or more.</li><li>Only injuries. Illness, rest and injury management do not count.</li></ul>" +
+      "<h3>Why it is here</h3>" + hpPic(1) + "<p>Across the league, players who are just back picked up a longer injury twice as often as the rest. That does not tell you what will happen to any one player.</p>",
+    pics: [function (W) {
+      var w = W / 14, r = Math.min(9, w / 2 - 2), b = "";
+      function p(i) { return [(i % 14 + 0.5) * w, 40 + Math.floor(i / 14) * 62]; }
+      s.forEach(function (d, i) { var q = p(i); b += '<circle cx="' + q[0] + '" cy="' + q[1] + '" r="' + (d === "." ? 4 : r) + '" style="' + (d === "o" ? "fill:var(--text)" : d === "x" ? "fill:var(--card);stroke:var(--red);stroke-width:2.5" : "fill:var(--tan);opacity:.6") + '"/>'; });
+      b += hpMark(p(a)[0], p(a)[1] - 26, 1) + hpMark(p(back)[0], p(back)[1] - 26, 2) + hpText(p(27)[0] + r, p(27)[1] + 28, "Today", "hp-strong", "end");
+      return hpSvg(W, 136, "A player misses three games in four days, then plays again", b);
+    }, function (W) {
+      var L = W < 420 ? 82 : 110, f = W - L - 46;
+      return hpSvg(W, 84, "A longer injury in 3 of 100 games against 1.5", hpText(0, 21, "Just back", "hp-strong", "start") + hpRect(L, 5, f, 22, "fill:var(--red)", 4) + hpText(W, 21, "3", "hp-strong", "end") +
+        hpText(0, 53, "The rest", "hp-strong", "start") + hpRect(L, 37, f / 2, 22, "fill:var(--tan)", 4) + hpText(W, 53, "1.5", "hp-strong", "end") + hpText(0, 80, "Longer injuries for every 100 games", "", "start"));
+    }] };
 }
 /* What tired and fresh mean, opened by a tag. r: the game it belongs to,
    seen from one team. Without one, the next night with one tired team is
@@ -2174,6 +2663,14 @@ function evidenceHtml() {
       e[2] + " and " + e[3] + (clear ? ", clear" : ", not certain") + "</small></div>";
   }).join("") + "</div>";
 }
+/* The three parts of one game's density on a bar from 0 to 100. */
+function partsHtml(part, total) {
+  var list = [["Rest", part.rest, "#de806a"], ["Venue", part.venue, "#e9b9a6"], ["Trip", part.trip, "#cbbfa9"]];
+  if (list.some(function (x) { return x[1] < 0; })) return "";
+  return '<div class="dparts" role="img" aria-label="Density ' + total + ': ' + list.map(function (x) { return x[0] + " " + x[1]; }).join(", ") + '">' +
+    list.map(function (x) { return x[1] ? '<i style="width:' + x[1] + "%;background:" + x[2] + '">' + (x[1] > 5 ? x[1] : "") + "</i>" : ""; }).join("") + "</div>" +
+    '<p class="hp-legend">' + list.map(function (x) { return '<span><i style="background:' + x[2] + '"></i>' + x[0] + " " + x[1] + "</span>"; }).join("") + "<span><b>Density " + total + "</b></span></p>";
+}
 function openDensityHelp() {
   if (!state.computed) return openGlossary("Density");
   var all = state.computed.rows, g = helpGame(), spread = densitySpread(all);
@@ -2200,21 +2697,19 @@ function openDensityHelp() {
       (preset ? "the " + preset + " weights" : "your own weights") +
       ". The example and the scale below follow them.</p>") +
     "<h3>Example: " + esc(shortName(g.team)) + " " + esc(fixtureLabel(g)) + ", " + fmtDate(g.game_date_local) + "</h3>" +
+    partsHtml(part, g.index) +
     '<table class="help-table"><tbody>' +
     line("Rest", restLabel(g), part.rest) +
     line("Venue", g.is_home ? "Home" : g.is_neutral_site ? "Neutral site" : "Away", part.venue) +
-    line("Trip", trip, part.trip) +
-    '<tr class="help-sum"><th scope=row>Density</th><td></td><td><strong>' + g.index + "</strong></td></tr></tbody></table>" +
+    line("Trip", trip, part.trip) + "</tbody></table>" +
     '<p class="note">Points above the easiest game of the season.</p>' +
     "<h3>What a score means</h3>" +
     '<div class="dscale"><div class="dscale-bar" style="background:linear-gradient(90deg,' + stops + ')"></div>' +
     mark(spread.mid, "typical game") + mark(g.index, "this example", true) + "</div>" +
     "<p>Half of all games score between " + spread.low + " and " + spread.high + "." +
-    (spread.oneIn ? " About one game in " + spread.oneIn + " reaches " + HOT + "; the season chart marks those with a red dot." : "") + "</p>" +
-    '<table class="help-table"><thead><tr><th scope=col>Usual situations</th><th scope=col>Density</th></tr></thead><tbody>' +
-    usual.map(function (x) {
-      return "<tr><th scope=row>" + esc(x.label) + "</th><td><strong>" + x.score + "</strong></td></tr>"; }).join("") +
-    "</tbody></table>" +
+    (spread.oneIn ? " About one game in " + spread.oneIn + " reaches " + HOT + "; the season chart writes the number above those bars." : "") + "</p>" +
+    "<h3>Usual games</h3>" + usual.map(function (x) {
+      return '<div class="usual-row"><span>' + esc(x.label) + '</span><span><i style="width:' + x.score + "%;background:" + tileColor(x.score) + '"></i></span><strong>' + x.score + "</strong></div>"; }).join("") +
     "<h3>Where the default weights come from</h3>" +
     "<p>From results. We compared 9,754 regular-season games from 2018-19 to December 2026, allowing for home court and for how strong both teams were. " +
     "This is how many points on the scoreboard each situation cost, against a game after one rest day without a trip:</p>" +
@@ -2579,8 +3074,7 @@ function bindCommon(root) {
   });
   root.querySelectorAll("[data-info]").forEach(function (b) {
     b.addEventListener("click", function () {
-      if (b.getAttribute("data-info") === "Density") openDensityHelp();
-      else openGlossary(b.getAttribute("data-info"));
+      openHelp(b.getAttribute("data-info"));
     });
   });
   root.querySelectorAll("[data-tf]").forEach(function (b) {
@@ -2994,7 +3488,8 @@ function winCardHtml(g, o) {
     '<p class="note">' + esc(note) + "</p>" +
     (night ? '<p class="win-tired">Only ' + esc(shortName(tired.team)) + (played ? " was " : " is ") + tfTag("tired", tired) +
       ". Between two teams like these that usually takes about " + swing + " points off their win chance.</p>" : "") +
-    '<div class="win-switch">' + segHtml("win-view", [["arrows", "What moved it"], ["steps", "Step by step"]], state.winView) + "</div>" +
+    '<div class="win-switch">' + segHtml("win-view", [["arrows", "Biggest factors"], ["steps", "Step by step"], ["whatif", "What if"]], state.winView) +
+      '<button class="info-btn" type="button" id="win-info" aria-label="About this picture" title="About this picture">i</button></div>' +
     '<div id="win-detail"></div>'; /* filled by showWinDetail */
 }
 /* The force plot. Right always helps the home team, left the away team.
@@ -3023,7 +3518,7 @@ function forceHtml(p, home, away, chosen) {
     '<p class="force-tip" id="force-tip" aria-live="polite" hidden></p>';
 }
 /* ----- Win chance, step by step ----- */
-/* Loaded only when someone opens it: about 45 KB for this season. */
+/* Loaded only when someone opens it: about 60 KB for this season. */
 var STEP = { x: null, y: null, n: null, path: null, mine: null };
 function loadSteps() {
   var season = state.season;
@@ -3038,8 +3533,106 @@ function loadSteps() {
     state.stepsStatus = "failed"; showWinDetail();
   });
 }
-/* The lower half of the Win chance card: the arrows or the steps. */
+/* ----- Win chance, what if ----- */
+/* minutes: what was changed in the game on the screen, { player id: minutes } */
+var WHAT = { id: null, minutes: {}, file: null, status: null, season: null };
+function loadPlayers() {
+  var season = state.season;
+  if (WHAT.season === season && (WHAT.status === "loading" || WHAT.status === "ready")) return;
+  WHAT.season = season; WHAT.status = "loading"; WHAT.file = null;
+  fetchJSON(WIN_BASE + "players-" + season + ".json?h=" + new Date().toISOString().slice(0, 13), 15000).then(function (file) {
+    if (season !== state.season) return;
+    Object.keys(file.games).forEach(function (id) { ["home", "away"].forEach(function (s) { file.games[id][s] = file.games[id][s].map(readPlayer); }); });
+    WHAT.file = file; WHAT.status = "ready"; if (state.winView === "whatif") showWinDetail();
+  }).catch(function () {
+    if (season !== state.season) return;
+    WHAT.status = "failed"; if (state.winView === "whatif") showWinDetail();
+  });
+}
+function scoreRing(p) {
+  return '<svg class="ring" viewBox="0 0 48 48" role="img" aria-label="Score ' + p.score + ", likely " + p.lo + " to " + p.hi + '">' +
+    '<circle cx="24" cy="24" r="21"/>' + (p.hi > p.lo ? '<path class="ring-maybe" d="' + ringArc(24, 21, p.lo - 1, p.hi) + '"/>' : "") +
+    '<path d="' + ringArc(24, 21, 0, p.lo) + '"/><text x="24" y="30" text-anchor="middle">' + p.score + "</text></svg>";
+}
+/* The players people can change: ten minutes a game or more. */
+function shownPlayers(list) { return list.filter(function (p) { return p.usual >= 10; }); }
+function whatIfHtml(p, g) {
+  if (state.stepsStatus === "failed" || WHAT.status === "failed")
+    return '<p class="muted">What if could not be loaded.</p><button type="button" class="btn btn-ghost" id="what-retry">Try again</button>';
+  if (g.score_for != null) return '<p class="muted">What if is only for the next game.</p>';
+  loadPlayers();
+  if (state.stepsStatus !== "ready" || WHAT.status !== "ready") return '<p class="muted">Loading…</p>';
+  var game = state.steps.games[p.id], teams = WHAT.file.games[p.id];
+  if (!game || !teams) return '<p class="muted">There is no what if for this game.</p>';
+  if (WHAT.id !== p.id) { WHAT.id = p.id; WHAT.minutes = {}; }
+  var order = g.is_home ? ["home", "away"] : ["away", "home"];
+  return '<div class="what"><div class="what-now" id="what-now"></div>' +
+    '<p class="what-how">Change a player\u2019s minutes with \u2212 and +. Tap the number to sit him out or bring him back. His teammates share the rest.</p>' +
+    '<div class="what-teams">' + order.map(function (s, i) {
+      var tri = i ? g.opponent : g.team;
+      return '<div class="what-team' + (i ? " what-theirs" : "") + '"><h4>' + logoHtml(tri, "badge-sm") + esc(shortName(tri)) + "</h4>" +
+        '<div class="what-head"><span>Score ' + infoBtn("Player score", "the player score") + '</span><span>Minutes</span></div>' +
+        shownPlayers(teams[s]).map(function (q) {
+          return '<div class="what-row" data-what="' + esc(q.id) + '">' + scoreRing(q) + "<p><b>" + esc(q.name) + "</b><small></small></p>" +
+            '<span class="what-min"><button type="button" data-add="-2" aria-label="' + esc("Fewer minutes for " + q.name) + '">\u2212</button>' +
+            '<button type="button" data-add="0"></button><button type="button" data-add="2" aria-label="' + esc("More minutes for " + q.name) + '">+</button></span></div>';
+        }).join("") + "</div>";
+    }).join("") + "</div>" +
+    '<p class="note">The score is a player\u2019s impact on winning. 75 is an average player and 99 is the top. The light end of the ring is the likely range. Box scores miss most of what a player does on defence. ' +
+    "All of this is an estimate for this game only. It does not know what rest does for the next ones.</p></div>";
+}
+function drawWhat(p, g) {
+  var names = state.predictions.factors.map(function (f) { return f[0]; }), game = state.steps.games[p.id], teams = WHAT.file.games[p.id];
+  var r = whatIfChance(names, state.steps.models[game[0]], game, WHAT.file, p.id, WHAT.minutes);
+  var now = winPct(p, g.is_home), then = winPct({ p: r.chance }, g.is_home), d = then - now, sign = g.is_home ? 100 : -100;
+  var changed = false;
+  shownPlayers(teams.home).concat(shownPlayers(teams.away)).forEach(function (q) {
+    var row = $("win-detail").querySelector('[data-what="' + q.id + '"]'), m = WHAT.minutes[q.id], b = row.querySelectorAll("button");
+    var mins = m == null ? (q.out ? 0 : Math.round(q.usual)) : m;
+    if (m != null) changed = true;
+    row.classList.toggle("is-out", !mins); row.classList.toggle("is-changed", m != null);
+    b[1].textContent = mins || "Out"; b[1].setAttribute("aria-label", q.name + (mins ? ", " + mins + " minutes. Sit him out" : ", out. Bring him back"));
+    b[0].disabled = !mins; b[2].disabled = mins >= 44;
+    row.querySelector("small").textContent = m != null || q.out ? "Usually " + Math.round(q.usual) + " min" : q.lo + " to " + q.hi;
+  });
+  var all = r.draws.map(function (c) { return sign * (c - p.p); }).sort(function (a, b) { return a - b; }), n = all.length;
+  var lo = Math.min(d, Math.round(all[Math.floor(n * 0.1)])), hi = Math.max(d, Math.round(all[Math.ceil(n * 0.9) - 1]));
+  function pts(x) { return (x > 0 ? "+" : x < 0 ? "\u2212" : "") + Math.abs(x); }
+  function pin(x) { return Math.max(0, Math.min(100, now + x)); }
+  $("what-now").innerHTML = '<div class="what-line"><strong>' + then + "%</strong><p><b>" + esc(shortName(g.team)) + "</b>" +
+    (!changed ? "With the usual minutes" : d === 0 ? "No change from " + now + "%" : Math.abs(d) + (Math.abs(d) === 1 ? " point " : " points ") + (d > 0 ? "more" : "less") + " than " + now + "%") +
+    (changed && lo !== hi ? "<small>Likely " + pts(lo) + " to " + pts(hi) + "</small>" : "") + "</p>" +
+    '<button type="button" class="btn btn-ghost" id="what-reset"' + (changed ? "" : " disabled") + ">Reset</button></div>" +
+    '<div class="what-bar"><span style="width:' + then + '%"></span>' + (changed && lo !== hi ? '<u style="left:' + pin(lo) + "%;width:" + (pin(hi) - pin(lo)) + '%"></u>' : "") + '<i style="left:' + now + '%"></i></div>';
+  $("what-reset").addEventListener("click", function () { WHAT.minutes = {}; drawWhat(p, g); });
+}
+function bindWhat(p, g) {
+  var teams = WHAT.file.games[p.id], by = {};
+  teams.home.concat(teams.away).forEach(function (q) { by[q.id] = q; });
+  $("what-now").style.setProperty("--what-top", $("topbar").offsetHeight + "px");
+  drawWhat(p, g);
+  $("win-detail").querySelectorAll("[data-add]").forEach(function (b) {
+    var q = by[b.closest("[data-what]").getAttribute("data-what")], add = +b.getAttribute("data-add"), usual = Math.round(q.usual), timer = null, held = false;
+    function change() {
+      var m = WHAT.minutes[q.id], mins = m == null ? (q.out ? 0 : usual) : m;
+      var next = add ? Math.max(0, Math.min(44, mins + add)) : mins ? 0 : usual;
+      if (next === (q.out ? 0 : usual)) delete WHAT.minutes[q.id]; else WHAT.minutes[q.id] = next;
+      drawWhat(p, g);
+    }
+    function stop() { clearTimeout(timer); timer = null; }
+    b.addEventListener("click", function () { if (!held) change(); held = false; });
+    if (!add) return;
+    /* held down: keeps going, about ten steps a second */
+    b.addEventListener("pointerdown", function () {
+      held = false; stop();
+      timer = setTimeout(function again() { held = true; if (b.disabled || !b.isConnected) return stop(); change(); timer = setTimeout(again, 110); }, 450);
+    });
+    ["pointerup", "pointerleave", "pointercancel"].forEach(function (e) { b.addEventListener(e, stop); });
+  });
+}
+/* The lower half of the Win chance card: the arrows, the steps or what if. */
 function winDetailHtml(p, g, o) {
+  if (state.winView === "whatif") return whatIfHtml(p, g);
   if (state.winView !== "steps") return forceHtml(p, g.is_home ? g : o, g.is_home ? o : g, g.team);
   if (state.stepsStatus === "failed")
     return '<p class="muted">The steps could not be loaded.</p><button type="button" class="btn btn-ghost" id="steps-retry">Try again</button>';
@@ -3047,102 +3640,165 @@ function winDetailHtml(p, g, o) {
   var walk = walkSteps(state.steps, state.predictions.factors, p.id);
   /* The two files are saved together, but one can be an hour older in the
      browser. Never show steps that end somewhere else than the win chance. */
-  if (!walk || Math.abs(walk.steps[walk.steps.length - 1].chance - p.p) > 0.002)
+  if (!walk || !walk.first.length || Math.abs(walk.steps[walk.steps.length - 1].chance - p.p) > 0.002)
     return '<p class="muted">There are no steps for this game.</p>';
   STEP.path = walk; STEP.mine = winPct(p, g.is_home); STEP.n = null;
-  var last = walk.steps.length;
-  return '<div class="steps"><div class="steps-chart"><div id="steps-plot"></div>' +
-    '<input type="range" id="steps-range" min="1" max="' + last + '" step="1" value="1" aria-label="Step"></div>' +
-    '<div class="steps-side"><div class="steps-head"><button type="button" class="steps-btn" data-step="-1" aria-label="Step back">‹</button>' +
-    '<span id="steps-count"></span><button type="button" class="steps-btn" data-step="1" aria-label="Step forward">›</button>' +
-    '<span id="steps-now"></span></div><div id="steps-ask"></div></div></div>';
+  return stepsHtml(p, g);
 }
 function showWinDetail() {
+  if ($("win-info")) $("win-info").onclick = function () { openHelp(state.winView === "steps" ? "Step by step" : state.winView === "whatif" ? "What if" : "Biggest factors"); };
   var box = $("win-detail"), g = selectedGame();
   if (!box || !g) return;
   var p = predictionFor(state.predictions, g);
   if (!p) return;
-  if (state.winView === "steps" && !state.stepsStatus) loadSteps();
+  if (state.winView !== "arrows" && !state.stepsStatus) loadSteps();
   box.innerHTML = winDetailHtml(p, g, oppRow(g));
   bindForce(box);
+  if ($("what-retry")) $("what-retry").addEventListener("click", function () { if (state.stepsStatus === "failed") loadSteps(); WHAT.status = null; showWinDetail(); });
   if ($("steps-retry")) $("steps-retry").addEventListener("click", function () { loadSteps(); showWinDetail(); });
   if ($("steps-plot")) bindSteps(g);
+  if ($("what-now")) bindWhat(p, g);
+  box.querySelectorAll("[data-info]").forEach(function (b) { b.addEventListener("click", function () { openHelp(b.getAttribute("data-info")); }); });
 }
-/* The chosen team's chance after step n, in percent. 0 is before the first. */
+/* The chosen team's chance after move or step n, in percent: 0 is where
+   every game starts, then the four big moves, then the small steps. */
 function stepChance(n, isHome) {
-  var c = 100 * (n ? STEP.path.steps[n - 1].chance : STEP.path.start);
+  var w = STEP.path, k = w.first.length, c = 100 * (!n ? w.start : n <= k ? w.first[n - 1] : w.steps[n - k - 1].chance);
   return isHome ? c : 100 - c;
 }
+function stepLast() { return STEP.path.first.length + STEP.path.steps.length; }
+/* Where n is from left to right, 0 to 1. Each big move takes 17% of the
+   width and the small steps share the rest. */
+var MOVE_WIDTH = 0.17;
+function stepAt(n) { var k = STEP.path.first.length; return n <= k ? n * MOVE_WIDTH : k * MOVE_WIDTH + (1 - k * MOVE_WIDTH) * (n - k) / STEP.path.steps.length; }
+function stepFrom(u) {
+  var k = STEP.path.first.length, n = u <= k * MOVE_WIDTH ? Math.round(u / MOVE_WIDTH) : k + Math.round((u - k * MOVE_WIDTH) / (1 - k * MOVE_WIDTH) * STEP.path.steps.length);
+  return Math.max(0, Math.min(stepLast(), n));
+}
+function signedPoints(d) { return Math.abs(d) < 0.05 ? "0.0" : (d > 0 ? "+" : "\u2212") + Math.abs(d).toFixed(1); }
+function stepsHtml(p, g) {
+  var words = STEP.words = moveWords(state.predictions.factors.map(function (f) { return f[0]; }), state.steps.games[p.id],
+    shortName(g.is_home ? g.team : g.opponent), shortName(g.is_home ? g.opponent : g.team));
+  STEP.topics = smallTopics(state.steps.games[p.id]);
+  return '<div class="walk"><div id="steps-plot" tabindex="0" role="slider" aria-label="Steps of the model" aria-valuemin="0" aria-valuemax="' + stepLast() + '" aria-valuenow="0"></div>' +
+    '<div class="walk-tabs" id="walk-tabs">' + words.map(function (w, i) { return '<button type="button" data-move="' + (i + 1) + '">' + w[1] + "</button>"; }).join("") +
+    '<button type="button" data-move="' + (words.length + 1) + '">Small steps</button></div>' +
+    '<div class="walk-card"><div class="walk-text" id="walk-text" aria-live="polite"></div>' +
+    '<div class="walk-tools"><button type="button" class="steps-btn" data-step="-1" aria-label="Back">\u2039</button>' +
+    '<button type="button" class="btn" id="walk-play">Play</button>' +
+    '<button type="button" class="steps-btn" data-step="1" aria-label="Forward">\u203a</button></div></div></div>';
+}
+/* Like a win probability graph: above the middle the chosen team is the
+   favourite, below it the opponent. */
 function drawSteps(g) {
-  var plot = $("steps-plot"), last = STEP.path.steps.length, all = [], i;
+  var plot = $("steps-plot"), last = stepLast(), k = STEP.path.first.length, all = [], i, t;
   for (i = 0; i <= last; i++) all.push(stepChance(i, g.is_home));
-  var W = plot.clientWidth, H = W < 480 ? 230 : 280, L = 40, R = 14, T = 30, B = 12;
-  var lo = Math.floor((Math.min.apply(null, all.concat([50])) - 2) / 10) * 10;
-  var hi = Math.ceil((Math.max.apply(null, all.concat([50])) + 2) / 10) * 10;
-  var x = STEP.x = function (n) { return L + (W - L - R) * n / last; };
-  var y = STEP.y = function (v) { return T + (H - T - B) * (hi - v) / (hi - lo); };
-  var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' +
-    esc(possessive(shortName(g.team)) + " chance went from " + Math.round(all[0]) + "% before the first question to " + STEP.mine + "% after the last one") + '">' +
-    '<text x="0" y="12">' + esc(possessive(shortName(g.team))) + " chance</text>";
-  for (i = lo; i <= hi; i += 10)
-    s += '<line class="steps-' + (i === 50 ? "half" : "grid") + '" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(i) + '" y2="' + y(i) + '"/>' +
-      '<text x="' + (L - 8) + '" y="' + (y(i) + 4) + '" text-anchor="end">' + i + "%</text>";
-  s += '<g class="steps-dots">' + all.map(function (v, n) {
-    return '<circle cx="' + x(n).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="2.4" class="' + (v < 50 ? "theirs" : "mine") + '"/>'; }).join("") + "</g>";
-  /* the last dot is the win chance at the top of the card. Its label goes
-     above it or below it, as near as it can be without covering a dot. */
-  var end = all[last];
-  function covered(base) {
-    if (base > H - 2 || base - 18 < 14) return 999;
-    return all.filter(function (v, n) { return x(n) > W - R - 44 && y(v) > base - 19 && y(v) < base + 4; }).length;
+  /* a phone gets the whole width, with the numbers inside */
+  var W = plot.clientWidth, small = W < 480, H = small ? 230 : 290, L = small ? 7 : 38, R = small ? 9 : 58, T = 10, B = small ? 4 : 10;
+  var far = Math.max.apply(null, all.map(function (v) { return Math.abs(v - 50); })), half = far <= 9 ? 10 : far <= 18 ? 20 : far <= 27 ? 30 : 50;
+  var x = STEP.x = function (n) { return L + (W - L - R) * stepAt(n); };
+  var y = STEP.y = function (v) { return T + (H - T - B) * (50 + half - v) / (2 * half); };
+  $("walk-tabs").style.cssText = "margin-left:" + L + "px;margin-right:" + R + "px;grid-template-columns:repeat(" + k + "," + 100 * MOVE_WIDTH + "%) minmax(0,1fr)";
+  /* a big move is one jump, drawn as a smooth curve */
+  var line = [[x(0), y(all[0])]];
+  for (i = 1; i <= k; i++) for (t = 1; t <= 20; t++) {
+    var u = t / 20, e = u * u * (3 - 2 * u);
+    line.push([x(i - 1) + (x(i) - x(i - 1)) * u, y(all[i - 1] + (all[i] - all[i - 1]) * e)]);
   }
-  var label = y(end) - 14, least = 999;
-  for (i = 0; i < 20 && least; i++) [y(end) - 14 - 6 * i, y(end) + 28 + 6 * i].forEach(function (base) {
-    if (covered(base) < least) { least = covered(base); label = base; }
-  });
-  s += '<circle class="steps-end ' + (end < 50 ? "theirs" : "mine") + '" cx="' + x(last) + '" cy="' + y(end) + '" r="6"/>' +
-    '<text class="steps-final" x="' + (W - R + 6) + '" y="' + label + '" text-anchor="end">' + STEP.mine + "%</text>" +
-    '<g id="steps-mark" style="display:none"><line y1="' + T + '" y2="' + (H - B) + '"/><circle r="7"/></g></svg>';
+  for (i = k + 1; i <= last; i++) line.push([x(i), y(all[i])]);
+  var pts = line.map(function (q) { return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("L"), mid = y(50), end = all[last];
+  /* on a phone the last number sits over or under the line, off the shaded part */
+  var room = end >= 50 ? y(end) > T + 34 : y(end) > H - B - 40;
+  var endY = !small ? Math.max(20, Math.min(H - 6, y(end) + 8)) : y(end) + (room ? -15 : 33);
+  function name(tri, at) { return '<text class="walk-team" x="' + (L + 10) + '" y="' + at + '">' + esc(small ? tri + " " + (50 + half) + "%" : shortName(tri)) + "</text>"; }
+  var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' +
+    esc(possessive(shortName(g.team)) + " chance went from " + Math.round(all[0]) + "% at the start to " + Math.round(all[k]) + "% after the big moves and " + STEP.mine + "% after the small steps") + '">' +
+    '<defs><clipPath id="walk-up"><rect x="0" y="0" width="' + W + '" height="' + mid + '"/></clipPath><clipPath id="walk-down"><rect x="0" y="' + mid + '" width="' + W + '" height="' + (H - mid) + '"/></clipPath></defs>' +
+    '<rect class="walk-top" x="' + L + '" y="' + T + '" width="' + (W - L - R) + '" height="' + (mid - T) + '"/><rect class="walk-bottom" x="' + L + '" y="' + mid + '" width="' + (W - L - R) + '" height="' + (H - B - mid) + '"/>';
+  for (i = 1; i <= k; i++) s += '<line class="walk-split" x1="' + x(i) + '" x2="' + x(i) + '" y1="' + T + '" y2="' + (H - B) + '"/>';
+  s += name(g.team, T + 22) + name(g.opponent, H - B - 11) +
+    (small ? "" : '<text x="' + (L - 7) + '" y="' + (T + 11) + '" text-anchor="end">' + (50 + half) + '%</text><text x="' + (L - 7) + '" y="' + (mid + 4) + '" text-anchor="end">50%</text><text x="' + (L - 7) + '" y="' + (H - B) + '" text-anchor="end">' + (50 + half) + "%</text>") +
+    '<g class="path-draw">';
+  ["up", "down"].forEach(function (d) {
+    s += '<g clip-path="url(#walk-' + d + ')" class="walk-' + d + '"><path class="walk-area" d="M' + x(0) + " " + mid + "L" + pts + "L" + x(last) + " " + mid + 'Z"/><path class="walk-line" d="M' + pts + '"/></g>'; });
+  s += '<line class="walk-mid" x1="' + L + '" x2="' + (W - R) + '" y1="' + mid + '" y2="' + mid + '"/>';
+  for (i = 0; i <= k; i++) s += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(all[i]) + '" r="4.5"/>';
+  s += "</g>" + '<rect id="walk-later" x="' + (W - R) + '" y="' + T + '" width="0" height="' + (H - T - B) + '"/>' +
+    '<circle class="walk-end ' + (end < 50 ? "theirs" : "mine") + '" cx="' + x(last) + '" cy="' + y(end) + '" r="6.5"/>' +
+    '<text class="walk-final" x="' + (small ? W - R - 2 : W - R + 12) + '" y="' + endY + '"' + (small ? ' text-anchor="end"' : "") + ">" + STEP.mine + "%</text>" +
+    '<g id="steps-mark" style="display:none"><line y1="' + T + '" y2="' + (H - B) + '"/><circle r="8"/></g></svg>';
   plot.innerHTML = s;
 }
+/* The one explanation under the picture. */
+function walkText(n, g) {
+  var k = STEP.path.first.length, last = stepLast(), now = stepChance(n, g.is_home), title, body, d = n ? now - stepChance(n - 1, g.is_home) : null;
+  if (!n) { title = "Two equal teams"; body = "<p>Every game starts here. The home team wins " + Math.round(100 * STEP.path.start) + "% of these games, so " + esc(shortName(g.team)) + (g.is_home ? " starts" : ", away, starts") + " at " + Math.round(now) + "%.</p>"; }
+  else if (n <= k) { title = STEP.words[n - 1][0]; body = "<p>" + esc(STEP.words[n - 1][2]) + "</p>"; }
+  else if (n === last || STEP.playing) {
+    title = last - k + " small steps"; d = stepChance(last, g.is_home) - stepChance(k, g.is_home);
+    body = "<p>Each asks one or two questions and corrects the chance a little. In this game they were mostly about " + STEP.topics.join(" and ") + ".</p>";
+    if (n < last) d = null;
+  } else {
+    title = "Small step " + (n - k);
+    body = askedWords(STEP.path.steps[n - k - 1].asked, shortName(g.is_home ? g.team : g.opponent), shortName(g.is_home ? g.opponent : g.team)).map(function (w) {
+      return '<p class="walk-ask"><b>' + (w.yes == null ? "?" : w.yes ? "Yes" : "No") + "</b><span>" + esc(w.q) + (w.fact ? "<small>" + esc(w.fact) + "</small>" : "") + "</span></p>"; }).join("");
+  }
+  return '<div class="walk-head"><h4>' + esc(title) + '</h4><span class="walk-now">' + (d == null ? "" : "<em>" + signedPoints(d) + "</em>") + "<b>" + now.toFixed(1) + "%</b></span></div>" + body;
+}
 function setStep(n, g) {
-  var last = STEP.path.steps.length;
-  STEP.n = n = Math.max(1, Math.min(last, Math.round(n)));
-  var now = stepChance(n, g.is_home), d = now - stepChance(n - 1, g.is_home), mark = $("steps-mark");
-  mark.style.display = "";
-  mark.firstChild.setAttribute("x1", STEP.x(n)); mark.firstChild.setAttribute("x2", STEP.x(n));
-  mark.lastChild.setAttribute("cx", STEP.x(n)); mark.lastChild.setAttribute("cy", STEP.y(now));
-  mark.setAttribute("class", now < 50 ? "theirs" : "mine");
-  var range = $("steps-range");
-  range.value = n;
-  range.setAttribute("aria-valuetext", "Step " + n + ", " + shortName(g.team) + " " + now.toFixed(1) + "%");
-  $("steps-count").innerHTML = "Step <b>" + n + "</b>";
-  $("steps-now").innerHTML = "<b>" + now.toFixed(1) + "%</b> <span>" + (Math.abs(d) < 0.05 ? "no change" : (d > 0 ? "up " : "down ") + Math.abs(d).toFixed(1)) + "</span>";
-  var home = g.is_home ? g.team : g.opponent, away = g.is_home ? g.opponent : g.team;
-  $("steps-ask").innerHTML = askedWords(STEP.path.steps[n - 1].asked, shortName(home), shortName(away)).map(function (w) {
-    return '<div class="ask"><b class="' + (w.yes ? "ask-yes" : "ask-no") + '">' + (w.yes == null ? "?" : w.yes ? "Yes" : "No") + "</b><p>" +
-      esc(w.q) + (w.fact ? "<small>" + esc(w.fact) + "</small>" : "") + "</p></div>";
-  }).join("");
+  var k = STEP.path.first.length, last = stepLast(), plot = $("steps-plot"), mark = $("steps-mark"), later = $("walk-later");
+  STEP.n = n = Math.max(0, Math.min(last, Math.round(n)));
+  var now = stepChance(n, g.is_home), at = STEP.x(n), right = STEP.x(last);
+  mark.style.display = ""; mark.setAttribute("class", now < 50 ? "theirs" : "mine");
+  mark.firstChild.setAttribute("x1", at); mark.firstChild.setAttribute("x2", at);
+  mark.lastChild.setAttribute("cx", at); mark.lastChild.setAttribute("cy", STEP.y(now));
+  later.setAttribute("x", at); later.setAttribute("width", Math.max(0, right - at));
+  plot.setAttribute("aria-valuenow", n);
+  plot.setAttribute("aria-valuetext", (n > k ? "Small step " + (n - k) : n ? STEP.words[n - 1][0] : "Start") + ", " + shortName(g.team) + " " + now.toFixed(1) + "%");
+  document.querySelectorAll("[data-move]").forEach(function (b) { b.classList.toggle("is-on", +b.dataset.move === Math.min(n, k + 1)); });
+  $("walk-text").innerHTML = walkText(n, g);
+}
+function stopWalk() {
+  clearTimeout(STEP.playing); STEP.playing = null;
+  if ($("walk-play")) $("walk-play").textContent = "Play";
+}
+/* Play: a pause on each big move, then the small steps in about four seconds. */
+function playWalk(g) {
+  var k = STEP.path.first.length, last = stepLast(), plot = $("steps-plot");
+  STEP.n = STEP.n == null || STEP.n >= last ? -1 : STEP.n;
+  $("walk-play").textContent = "Pause";
+  (function next() {
+    if (!plot.isConnected) { STEP.playing = null; return; }
+    var n = STEP.n < k ? STEP.n + 1 : Math.min(last, STEP.n + 3);
+    STEP.playing = setTimeout(next, n <= k ? 2000 : 50);
+    if (n === last) stopWalk();
+    setStep(n, g);
+  })();
 }
 function bindSteps(g) {
-  var plot = $("steps-plot"), range = $("steps-range"), down = false;
-  drawSteps(g);
-  plot.firstChild.querySelector(".steps-dots").classList.add("steps-draw");
-  $("steps-count").innerHTML = STEP.path.steps.length + " steps";
-  $("steps-ask").innerHTML = '<p class="steps-intro">The model asks one or two questions about the game at each step. ' +
-    "Every dot is the chance it has so far. Drag along the dots to read them.</p>";
-  range.addEventListener("input", function () { setStep(+range.value, g); });
+  var plot = $("steps-plot"), down = false, box = document.querySelector(".walk");
+  stopWalk(); drawSteps(g);
+  plot.querySelector(".path-draw").classList.add("walk-in");
+  $("walk-text").innerHTML = walkText(0, g);
   function at(e) {
-    var box = plot.getBoundingClientRect(), a = STEP.x(0), b = STEP.x(STEP.path.steps.length);
-    setStep((e.clientX - box.left - a) / (b - a) * STEP.path.steps.length, g);
+    var r = plot.getBoundingClientRect(), a = STEP.x(0), b = STEP.x(stepLast());
+    stopWalk(); setStep(stepFrom((e.clientX - r.left - a) / (b - a)), g);
   }
   plot.addEventListener("pointerdown", function (e) { down = true; plot.setPointerCapture(e.pointerId); at(e); });
   plot.addEventListener("pointermove", function (e) { if (down) at(e); });
   ["pointerup", "pointercancel"].forEach(function (k) { plot.addEventListener(k, function () { down = false; }); });
+  plot.addEventListener("keydown", function (e) {
+    var by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (!by) return;
+    e.preventDefault(); stopWalk(); setStep((STEP.n || 0) + by, g);
+  });
+  $("walk-play").addEventListener("click", function () { if (STEP.playing) { stopWalk(); setStep(STEP.n, g); } else playWalk(g); });
+  box.querySelectorAll("[data-move]").forEach(function (b) {
+    b.addEventListener("click", function () { var i = +b.dataset.move; stopWalk(); setStep(i > STEP.path.first.length ? stepLast() : i, g); }); });
   /* one step at a time; hold the button to keep going */
-  document.querySelectorAll("[data-step]").forEach(function (b) {
+  box.querySelectorAll("[data-step]").forEach(function (b) {
     var wait = 0, go = 0, by = +b.dataset.step;
-    function one() { setStep(STEP.n ? STEP.n + by : 1, g); }
+    function one() { stopWalk(); setStep((STEP.n || 0) + by, g); }
     function stop() { clearTimeout(wait); clearInterval(go); }
     b.addEventListener("click", function (e) { if (!e.detail) one(); }); /* the keyboard */
     b.addEventListener("pointerdown", function () { one(); stop(); wait = setTimeout(function () { go = setInterval(one, 90); }, 420); });
@@ -3153,7 +3809,7 @@ window.addEventListener("resize", function () {
   var plot = $("steps-plot"), g = plot && selectedGame();
   if (!g || !plot.firstChild || +plot.firstChild.getAttribute("width") === plot.clientWidth) return;
   drawSteps(g);
-  if (STEP.n) setStep(STEP.n, g);
+  if (STEP.n != null) setStep(STEP.n, g);
 });
 function forceMoreText(n) {
   return state.allFactors ? "Show only the biggest" : n === 1 ? "Show 1 smaller one" : "Show the " + n + " smaller ones";
@@ -3230,20 +3886,23 @@ function loadModelCard() {
       '<span><i class="cal-key-said"></i>Always the stronger team</span></p>' +
       '<p class="note">A season can be kind or not: from ' + pct(worst) + " to " + pct(best) + ". One season says little, all of them say more.</p></section>";
     h += '<section class="card"><h3>The model, in plain terms</h3>' +
-      '<p><strong>Type:</strong> XGBoost, a gradient-boosted decision-tree model. ' +
-      'It learns from past games which combinations of facts tended to go with a home win.</p>' +
+      '<p><strong>Type:</strong> two parts. A logistic regression makes a first estimate from four things: ' +
+      'team strength, the players available, scoring margins and back-to-backs. Then XGBoost, a gradient-boosted decision-tree model, ' +
+      'corrects it a little in 250 small steps. Both learn from past games what tended to go with a home win.</p>' +
+      '<p><strong>Players:</strong> each one has a value, from his box scores this season and last and from how his team did when he played in the last two years. ' +
+      'The model adds up the values of the players available, by their usual minutes.</p>' +
       '<p><strong>Predicts:</strong> the home team\'s chance of winning, shown as win chance for both ' +
       'teams adding to 100. Only each team\'s next game and games already played; never a later game. ' +
       'Once a game starts, its number is frozen.</p>' +
       '<p><strong>Inputs, all known before tip-off:</strong> team strength (model Elo carried over ' +
-      'from last season, win percentage, recent form and scoring margin), who is listed out and how ' +
-      'many minutes they usually play, and the schedule for both teams: rest, travel, time-zone shift, ' +
+      'from last season, win percentage, recent form and scoring margin), who is listed out, how ' +
+      'many minutes they usually play and how good the available players are, and the schedule for both teams: rest, travel, time-zone shift, ' +
       'games in the previous 7 and 14 days, back-to-backs, 3-in-4 and 4-in-6, altitude and neutral site.</p>' +
       '<p><strong>Does not use:</strong> betting lines, player tracking, or anything from the game itself. ' +
-      'The arrows on the Game screen are SHAP values: how much each of the 12 largest factors pushed ' +
+      'The arrows under Biggest factors on the Game screen are SHAP values: how much each of the 12 largest factors pushed ' +
       'this game\'s chance up or down.</p></section>';
     h += '<section class="card"><h3>How it works</h3><p>The model has studied every game from ' +
-      esc(c.train) + ". For each new game it looks at team strength, who is listed out and the schedule, and gives " +
+      esc(c.train) + ". For each new game it looks at team strength, who can play and how good they are, and the schedule, and gives " +
       "a win chance for each team's next game only. It updates seven times a day, more often towards tip-off, because teams keep changing their injury report. " +
       "Who is out comes from the last version of the NBA's official report for each game. If a team has not sent one yet, the model uses the list of its last game. " +
       "It does not know about trades until results show them. Weights do not change it.</p>" +
@@ -3801,7 +4460,7 @@ function renderTeam(el) {
             extraGamesLabel(rows));
   var part2 = h; h = "";
   h += '<div class="block-head"><h3>' +
-    esc(seasonTitle) + " " + infoBtn("Density", "density") + "</h3>" +
+    esc(seasonTitle) + " " + infoBtn("Season chart", "this chart") + "</h3>" +
     segHtml("team-tab", [["trend","Trend"],["calendar","Calendar"],["table","Table"]],
       state.tabTeam) + "</div>";
   h += '<div class="season-grid"><div class="months" role="group" aria-label="Filter by month">' +
@@ -4692,6 +5351,7 @@ function renderPlayers(el) {
       weekHtml(lm, spanWeeks >= 5, over) +
       '<div class="player-tools">' +
       segHtml("measure", [["min","Minutes"],["load","Load"]], state.measure) +
+      (state.measure === "load" ? infoBtn("Player load", "player load") : infoBtn("Minutes chart", "this chart")) +
       '<span class="lastn"><label for="lastn">Last</label>' +
       '<input type="number" id="lastn" min="1" max="200" value="' + state.lastN + '">' +
       "<span>games</span>" +

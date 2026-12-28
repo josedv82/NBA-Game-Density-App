@@ -26,9 +26,13 @@ Who has the tougher night?
 
 <p><img src="images/game.png" width="720" alt="Golden State and Denver side by side: travel, rest, sleep, games in seven days and strength" /></p>
 
-Who is likely to win, and what moved that number?
+Who is likely to win, and what are the biggest factors?
 
-<p><img src="images/win-chance.png" width="720" alt="Win chance: Denver 65 percent, with arrows for what helps each team" /></p>
+<p><img src="images/win-chance.png" width="720" alt="Win chance: Denver 57 percent, with arrows for what helps each team" /></p>
+
+What if a player plays less, or not at all?
+
+<p><img src="images/what-if.png" width="720" alt="What if: without Nikola Jokić Denver go from 57 to 36 percent, likely 18 to 23 points less" /></p>
 
 ## Players
 

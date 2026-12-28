@@ -78,7 +78,11 @@ cd web && python3 -m http.server # open http://localhost:8000
 node --test web/tests/*.test.js  # the tests, from the main folder
 ```
 
-A job on GitHub gets new data and publishes the site six times a day in season.
+A job on GitHub gets new data and publishes the site through the day in
+season, including the morning after games finish. Final scores the data
+server has not caught up with yet are filled in from ESPN's scoreboard
+when the data is built, so a result does not wait for the server's next
+rebuild.
 
 How each number is worked out is in [`web/README.md`](web/README.md).
 

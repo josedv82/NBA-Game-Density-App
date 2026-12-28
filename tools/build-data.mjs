@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 const M = createRequire(import.meta.url)("../web/app.js");
+import { espnFinals, applyScores, pendingDates } from "./scores.mjs";
 const OUT = process.argv[2] || "web/data", API = process.env.API_BASE || "https://airball-api.onrender.com";
 const now = new Date(), made = now.toISOString().slice(0, 19) + "Z";
 const season = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1; // same rule as the app
@@ -40,6 +41,27 @@ await step("schedule-" + season + ".json", async () => {
   if (!games || games.length < 2000) throw new Error("only " + (games || []).length + " rows");
   save("schedule-" + season + ".json", { games });
 });
+/* 1b. Scores the season cache has not caught up with. The cache rebuilds
+   twice a day, so last night's finals can be missing all afternoon.
+   Fill only blanks, only from games ESPN calls final, matched by game
+   id and teams. If ESPN cannot be reached the schedule goes out as it
+   is, exactly as before this step existed. */
+try {
+  const sched = read("schedule-" + season + ".json");
+  const dates = pendingDates(sched.games, now);
+  if (dates.length) {
+    const finals = new Map();
+    for (const d of dates) {
+      const r = await fetch("https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard?dates=" + d + "&limit=50",
+        { signal: AbortSignal.timeout(30000) });
+      if (!r.ok) throw new Error("ESPN HTTP " + r.status);
+      espnFinals(await r.json()).forEach((v, k) => finals.set(k, v));
+    }
+    const filled = applyScores(sched.games, finals);
+    if (filled) { save("schedule-" + season + ".json", sched); console.log("Scores filled from ESPN: " + filled + " team rows"); }
+  }
+} catch (e) { console.log("Score overlay skipped (" + e.message + ")"); }
+
 /* Before opening night there are no player games and no injury reports. */
 const begun = read("schedule-" + season + ".json").games.some((g) => g.score_for != null);
 

@@ -41,6 +41,10 @@ injury history.
 
 <p><img src="images/players.PNG" width="880" alt="Denver's players and Nikola Jokić's minutes game by game: 135 in the last seven days against 99 in a usual week" /></p>
 
+Every time a player was out injured, and where.
+
+<p><img src="images/injuries.png" width="720" alt="Stephen Curry's injury history: 20 times out and 87 games missed in five seasons, as a timeline and on a map of the body" /></p>
+
 ## League
 
 Every team's season in one strip.

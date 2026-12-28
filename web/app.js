@@ -1463,10 +1463,10 @@ function withNewer(reports, fresh) {
    Every time a player missed games of his team with a new injury on the
    report. Injury management or recovery counts too when it kept him out for
    more than a week, because some long injuries are never listed otherwise.
-   { player id: [{ last, first, back, seen, reason }] }. last: his last game
+   { player id: [{ last, first, back, seen, games, reason }] }. last: his last game
    before it, null when he started the season out. first: the first game he
    missed. back: the day he played again, or null. seen: the last
-   report with him on it. */
+   report with him on it. games: how many his team played without him. */
 var ONGOING_INJURY = /manag|maint|recover|rehab/i, ILLNESS = /illness|flu|covid|virus|sick|infection|health and safety|protocols/i;
 function injuryAbsences(logs, reports) {
   var teamDays = {}, byPlayer = {}, listed = {}, out = {};
@@ -1482,7 +1482,7 @@ function injuryAbsences(logs, reports) {
       var fresh = isNewInjury(p);
       if (!fresh && !(p.status === "Out" && p.type === "injury" && ONGOING_INJURY.test(p.reason) && !ILLNESS.test(p.reason))) return;
       var id = playerId(p);
-      (listed[id] = listed[id] || {})[r.date] = { reason: p.reason, fresh: fresh };
+      (listed[id] = listed[id] || {})[r.date] = { reason: p.reason, fresh: fresh, team: t };
     }); });
   });
   /* The absence between two days, if it was an injury. */
@@ -1490,9 +1490,20 @@ function injuryAbsences(logs, reports) {
     function between(d) { return (!last || d > last) && (!back || d < back); }
     var lists = Object.keys(listed[id]).filter(between).sort();
     if (!lists.length) return;
-    var first = (teamDays[t] || []).filter(between)[0];
-    var a = { last: last, first: first && first < lists[0] ? first : lists[0], back: back, seen: lists[lists.length - 1], reason: listed[id][lists[0]].reason };
-    if (lists.some(function (d) { return listed[id][d].fresh; }) || isLongInjury(a)) (out[id] = out[id] || []).push(a);
+    var first = (teamDays[t] || []).filter(between)[0], end = back || lists[lists.length - 1] + "z", games = 0;
+    /* Traded while he was out: from the first list of the new team on, its games count. */
+    var moves = [[last || "", t || listed[id][lists[0]].team]];
+    lists.forEach(function (d) { var now = listed[id][d].team; if (now !== moves[moves.length - 1][1]) moves.push([d, now]); });
+    moves.forEach(function (m, i) {
+      var to = i + 1 < moves.length ? moves[i + 1][0] : end;
+      games += (teamDays[m[1]] || []).filter(function (d) { return (i ? d >= m[0] : d > m[0]) && d < to; }).length;
+    });
+    /* The report changes its words from day to day: the one used most often. */
+    var fresh = lists.filter(function (d) { return listed[id][d].fresh; }), count = {};
+    (fresh.length ? fresh : lists).forEach(function (d) { var why = listed[id][d].reason; count[why] = (count[why] || 0) + 1; });
+    var reason = Object.keys(count).sort(function (x, y) { return count[y] - count[x]; })[0];
+    var a = { last: last, first: first && first < lists[0] ? first : lists[0], back: back, seen: lists[lists.length - 1], games: Math.max(1, games), reason: reason };
+    if (fresh.length || isLongInjury(a)) (out[id] = out[id] || []).push(a);
   }
   Object.keys(listed).forEach(function (id) {
     var g = (byPlayer[id] || []).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
@@ -1517,6 +1528,45 @@ function injuryHistory(absences, day, last) {
    and the 95% range, by how many of these injuries they had: none, one or two,
    three or more, at most two of each kind. Regulars since 2019-20. */
 var INJURY_RATES = [["None", 11, 10, 12], ["1 or 2", 17, 16, 18], ["3 or more", 25, 24, 27]];
+/* ---------- Parts of the body (pure, tested) ----------
+   [key, name, words in the report]. The first that fits counts, so the more
+   exact ones come first. */
+var BODY_PARTS = [["achilles", "Achilles", /achil/], ["calf", "Calf", /calf|soleus|gastroc/], ["hamstring", "Hamstring", /hamstr/], ["quad", "Thigh", /quad|thigh|femur\b/],
+  ["knee", "Knee", /knee|patel|\bacl\b|\bmcl\b|\bpcl\b|\blcl\b|menisc|poplit|condyle/], ["ankle", "Ankle", /ankl?e/], ["foot", "Foot", /foot|toe\b|toes|plantar|heel|metatars|navicular|jones|calcan|\bmtp\b/],
+  ["shin", "Lower leg", /tibia|shin|fibula|tib.fib|leg\b|peroneal/], ["hip", "Hip and groin", /groin|adductor|hip\b|glute|pelvi|hernia|abductor|glut|pubal|ischial|iliac/],
+  ["upperback", "Upper back", /(mid|upper)[ /a-z]*back|thoracic|scapul|rhomboid/], ["lowback", "Lower back", /back\b|lumbar|sacr|spin|disc\b|sciatic|tailbone|\bsi\b/], ["neck", "Neck", /neck|cervical|trap/],
+  ["forearm", "Forearm", /forearm|radius/], ["shoulder", "Shoulder", /shoulder|rotator|clavic|\bac joint|labr/], ["elbow", "Elbow", /elbow|ulnar|\bucl\b|olecran/], ["hand", "Hand and wrist", /hand\b|wrist|finger|thumb|scaph|knuckle|metacarp/], ["arm", "Upper arm", /bicep|tricep|arm\b|humer/],
+  ["chest", "Chest", /rib|chest|pector|pec\b|stern|costal/], ["abdomen", "Abdomen", /obliq|abdom|abdominal|core\b/], ["head", "Head", /head|concus|nose|nasal|eye|face|facial|orbit|jaw|ear\b|skull|sinus/]];
+var MIDDLE_PARTS = ["lowback", "upperback", "neck", "chest", "abdomen", "head"]; /* no left and right */
+/* The part in a reason of the report: { part, name, side }, or null when it
+   names none. side: "L", "R", or "" for the middle, both sides or not said. */
+function bodyPart(reason) {
+  var t = String(reason).toLowerCase().replace("injury/illness", ""), hit = BODY_PARTS.filter(function (p) { return p[2].test(t); })[0];
+  if (!hit) return null;
+  var mid = MIDDLE_PARTS.indexOf(hit[0]) >= 0, l = /\bleft\b|\bl\b/.test(t), r = /\bright\b|\br\b/.test(t);
+  return { part: hit[0], name: hit[1], side: mid || l === r ? "" : l ? "L" : "R" };
+}
+/* One row of absences.json: season, last game before it, first game missed,
+   back, last report with him, games missed, reason. */
+function readAbsence(r) {
+  var p = bodyPart(r[6]) || { part: "", side: "" };
+  var a = { season: r[0], last: r[1], first: r[2], back: r[3], seen: r[4], games: r[5], reason: r[6], part: p.part, side: p.side };
+  a.key = a.part ? a.part + a.side : "";
+  a.days = Math.round((parseDate(a.back || a.seen) - parseDate(a.last || a.first)) / 86400000);
+  a.long = a.days > 7;
+  return a;
+}
+/* Is this absence about part k of the map, "kneeL"? Without a side in the
+   report it counts for both. */
+function aboutPart(a, k) { return !!a.part && (a.key === k || !a.side && (a.part + "L" === k || a.part + "R" === k)); }
+/* Games missed and times out for each part of the map. */
+function byPart(list) {
+  var o = {};
+  list.forEach(function (a) {
+    (!a.part ? [] : a.side || MIDDLE_PARTS.indexOf(a.part) >= 0 ? [a.key] : [a.part + "L", a.part + "R"]).forEach(function (k) { o[k] = o[k] || { games: 0, times: 0 }; o[k].games += a.games; o[k].times++; });
+  });
+  return o;
+}
 /* ---------- Just back (pure, tested) ---------- */
 /* Injuries on the report that are not new ones. */
 var NOT_NEW_INJURY = new RegExp("illness|flu|covid|virus|sick|infection|manag|maint|recondition|" +
@@ -1593,7 +1643,7 @@ if (typeof module !== "undefined" && module.exports) {
     COMPARE_LEVEL, plainFactor, mainFactors, walkSteps, roundPair, stepWords, askedWords,
     moveWords, smallTopics, treesSum, readPlayer, lineupStrength, whatIfValues, whatIfChance, ringArc,
     isTired, nightOf, nightCost, nightCounts, nightTable, signed, chanceBy, tiredSwing,
-    teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, injuryAbsences, isLongInjury, injuryHistory, nameList };
+    teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, injuryAbsences, isLongInjury, injuryHistory, bodyPart, readAbsence, aboutPart, byPart, nameList };
 }
 
 /* ---------- browser app: four screens (handoff sections 4-10) ---------- */
@@ -2119,6 +2169,110 @@ function loadBack() {
     .catch(function () { return null; });
   return backLoading;
 }
+/* The body of the map, seen from the front and the back: one path for each
+   part, his left ends in L. c: where the number goes. Drawn from the MakeHuman
+   base mesh, which is in the public domain (CC0). */
+var BODY_SHAPE = {"w":191.5,"h":436.8,"front":{"head":"M92.7 9.5L87.4 11.2L85.4 12.6L83.2 15.4L80.9 21.3L80.1 31.6L77.3 33.6L77.3 35.8L79.0 43.1L81.2 44.0L82.6 46.5L84.0 51.5L84.0 56.6L91.6 61.9L96.6 62.7L101.1 61.3L107.5 56.6L107.5 51.5L109.8 44.5L112.6 43.1L114.0 37.8L114.2 33.6L111.4 31.6L110.9 23.0L110.0 19.0L108.4 15.4L106.7 13.2L104.2 11.2L98.8 9.5Z","neck":"M75.6 67.5L79.8 71.1L83.2 72.2L87.6 71.7L94.1 69.4L97.4 69.4L103.9 71.7L108.4 72.2L111.7 71.1L115.9 67.8L112.8 66.4L110.6 64.4L108.6 61.6L107.5 58.8L102.2 62.7L100.0 63.8L96.6 64.7L91.6 63.8L89.3 62.7L84.0 58.8L82.9 61.6L80.9 64.4L78.7 66.4Z","chest":"M61.3 71.1L61.0 73.6L61.6 84.8L62.7 87.6L65.5 91.3L65.5 94.1L61.3 99.7L57.1 108.1L60.2 122.4L63.6 130.2L65.0 134.7L66.1 142.5L125.4 142.5L126.6 134.7L128.0 130.2L131.3 122.4L134.4 108.1L131.0 101.1L126.0 94.1L126.0 91.3L128.8 87.6L129.9 84.8L130.5 71.4L119.0 68.3L117.9 68.3L112.8 72.5L108.4 74.2L103.9 73.6L97.4 71.4L94.1 71.4L87.6 73.6L83.2 74.2L78.7 72.5L73.6 68.3Z","shoulderR":"M59.1 72.0L55.2 73.1L47.9 76.4L42.0 81.2L39.8 84.6L37.8 89.3L36.7 95.5L36.4 101.4L55.7 106.4L59.4 99.1L63.6 93.5L63.6 91.8L60.8 88.2L59.6 85.4Z","shoulderL":"M132.4 72.0L131.9 85.4L130.8 88.2L128.0 91.8L128.0 93.5L132.2 99.1L135.8 106.4L155.1 101.4L154.8 95.5L153.7 89.3L151.8 84.6L149.5 81.2L143.6 76.4L136.4 73.1Z","armR":"M36.1 103.3L35.3 108.6L29.7 129.1L28.0 138.3L44.5 143.4L48.2 131.9L52.1 122.4L54.6 113.4L55.7 111.7L55.2 108.4L48.7 106.4Z","armL":"M155.4 103.3L142.8 106.4L136.4 108.4L135.8 111.7L136.9 113.4L139.4 122.4L143.4 131.9L147.0 143.4L163.5 138.3L161.8 129.1L158.2 116.5Z","elbowR":"M27.4 140.3L24.9 148.1L31.6 149.2L35.0 150.9L40.0 154.6L43.7 145.0L34.4 142.0Z","elbowL":"M164.1 140.3L157.1 142.0L147.8 145.0L151.5 154.6L156.5 150.9L159.9 149.2L166.6 148.1Z","abdomen":"M66.4 144.5L66.4 152.9L64.7 161.3L63.8 171.9L61.6 184.5L91.3 184.8L95.2 185.9L100.5 184.8L129.9 184.5L127.7 171.9L126.8 161.3L125.2 152.9L124.9 144.2Z","forearmR":"M24.4 150.1L23.5 151.8L15.7 182.0L19.3 182.6L23.5 184.8L24.1 184.5L26.0 180.9L32.8 171.1L37.0 163.0L39.5 156.5L36.4 154.0L31.6 151.2Z","forearmL":"M166.3 150.1L159.9 151.2L155.1 154.0L152.0 156.5L154.6 163.0L158.8 171.1L165.5 180.9L167.4 184.5L168.0 184.8L172.2 182.6L175.8 182.0L168.0 151.8L167.4 150.4Z","handR":"M15.1 184.0L12.3 196.6L11.2 210.8L14.0 217.3L17.4 220.1L24.4 223.2L26.9 219.2L26.3 213.6L28.0 210.0L28.0 208.9L26.3 205.2L26.3 202.7L27.7 199.6L30.8 196.8L28.3 194.0L25.8 192.6L22.1 189.3L22.1 188.2L23.0 186.8L22.7 186.2L19.3 184.5Z","handL":"M176.4 184.0L172.2 184.5L168.8 186.2L168.6 186.8L169.1 187.3L169.4 189.3L165.8 192.6L163.2 194.0L160.7 196.8L163.8 199.6L165.2 202.7L165.2 205.2L163.5 208.9L163.5 210.0L165.2 213.6L164.6 219.2L167.2 223.2L168.6 222.9L176.1 218.7L177.5 217.3L180.3 210.8L179.2 196.6Z","hipR":"M61.3 186.5L59.4 200.5L55.7 213.9L87.4 214.2L90.4 214.8L93.5 216.2L94.9 215.6L94.9 187.6L91.3 186.8Z","hipL":"M130.2 186.5L100.5 186.8L96.9 187.6L96.9 215.6L97.7 216.2L101.1 214.8L104.2 214.2L135.8 213.9L132.2 200.5Z","quadR":"M55.2 215.6L54.0 220.6L52.9 230.2L52.1 250.6L52.4 262.9L52.9 270.5L54.0 277.2L54.0 285.6L67.8 286.2L78.1 288.1L80.4 275.8L87.4 248.4L91.6 220.6L92.4 217.6L87.4 216.2L58.5 216.2Z","quadL":"M136.4 215.6L133.0 216.2L104.2 216.2L99.1 217.6L100.0 220.6L104.2 248.4L111.2 275.8L113.4 288.1L123.8 286.2L137.5 285.6L137.5 277.2L138.6 270.5L139.2 262.9L139.4 250.6L138.6 230.2L137.5 220.6Z","kneeR":"M54.0 287.6L52.6 300.7L50.4 312.5L49.6 314.7L58.0 316.1L69.7 317.0L71.1 310.8L75.6 297.6L77.6 289.8L65.0 287.8Z","kneeL":"M137.5 287.6L126.6 287.8L114.0 289.8L115.9 297.6L120.4 310.8L121.8 317.0L133.6 316.1L142.0 314.7L141.1 312.5L138.9 300.7Z","shinR":"M49.3 316.4L44.8 332.6L42.8 346.6L42.8 364.6L44.2 378.0L44.8 396.5L54.9 397.3L56.0 389.2L58.5 379.4L66.9 351.7L68.3 341.0L68.6 323.4L69.4 318.9L58.0 318.1Z","shinL":"M142.2 316.4L135.8 317.8L122.1 318.9L122.9 323.4L123.2 341.0L124.6 351.7L133.0 379.4L135.5 389.2L136.6 397.3L146.7 396.5L147.3 378.0L148.7 364.6L148.7 346.6L146.7 332.6Z","ankleR":"M44.8 398.4L44.2 402.9L42.3 409.9L42.6 412.7L47.3 409.9L50.1 409.1L51.8 409.1L56.0 410.2L54.9 403.5L54.9 399.3Z","ankleL":"M146.7 398.4L136.6 399.3L136.6 403.5L135.5 410.2L139.7 409.1L141.4 409.1L144.2 409.9L149.0 412.7L149.2 409.9L147.3 402.9Z","footR":"M56.3 412.4L53.2 411.3L50.1 411.0L47.3 411.9L44.0 414.1L42.3 414.7L41.2 419.7L38.4 424.2L38.6 426.2L40.9 427.3L58.2 427.0L59.6 424.8L59.6 422.2L56.8 417.2Z","footL":"M135.2 412.4L134.7 417.2L131.9 422.2L131.9 424.8L133.3 427.0L150.6 427.3L152.9 426.2L153.2 424.2L150.4 419.7L149.2 414.7L147.6 414.1L144.2 411.9L141.4 411.0L138.3 411.3Z"},"back":{"head":"M87.4 11.2L84.8 13.2L82.3 17.1L80.6 23.0L80.1 31.6L77.3 33.6L77.8 39.5L79.0 43.1L81.2 44.0L82.6 46.8L87.6 43.7L91.8 42.8L101.9 43.1L106.1 44.8L108.9 46.8L109.8 44.5L112.6 43.1L114.0 37.8L114.2 33.6L111.4 31.6L110.6 21.3L108.4 15.4L106.7 13.2L104.2 11.2L98.8 9.5L92.7 9.5Z","neck":"M77.8 66.6L82.9 66.6L92.4 63.8L99.1 63.8L108.6 66.6L113.7 66.6L112.0 65.8L110.6 64.4L108.6 61.6L107.5 58.8L107.2 54.0L108.4 48.4L103.9 45.6L99.7 44.8L89.6 45.1L86.5 46.2L83.2 48.4L84.3 54.0L84.0 58.8L82.9 61.6L80.9 64.4L79.5 65.8Z","upperback":"M60.8 71.4L61.0 75.0L60.5 77.6L59.4 79.5L53.2 85.4L52.6 87.9L58.5 102.8L58.5 106.7L58.0 108.9L58.8 117.3L60.5 123.2L63.6 130.2L65.2 135.8L66.4 144.5L66.4 150.4L125.2 150.4L125.2 144.5L126.3 135.8L128.0 130.2L131.0 123.2L132.7 117.3L133.6 108.9L133.0 106.7L133.0 102.8L138.9 87.9L138.3 85.4L132.2 79.5L131.0 77.6L130.5 75.0L130.8 71.4L116.8 67.8L112.8 68.9L110.3 68.9L99.1 65.8L92.4 65.8L81.2 68.9L78.7 68.9L74.8 67.8Z","shoulderL":"M58.8 72.0L55.2 73.1L47.9 76.4L42.0 81.2L39.8 84.6L37.8 89.3L36.1 101.6L40.6 102.5L56.3 107.0L56.6 103.3L53.8 95.5L51.2 90.4L50.7 86.2L52.4 83.4L58.0 78.1L59.1 74.5Z","shoulderR":"M132.7 72.0L132.4 74.5L133.6 78.1L139.2 83.4L140.8 86.2L140.3 90.4L137.8 95.5L135.0 103.3L135.2 107.0L150.9 102.5L155.4 101.6L153.7 89.3L151.8 84.6L149.5 81.2L143.6 76.4L136.4 73.1Z","armL":"M36.1 103.6L35.3 108.6L30.2 126.8L27.7 138.6L44.5 143.4L48.2 131.9L52.1 122.4L54.6 113.4L56.3 111.4L56.3 109.8L55.4 108.6L40.6 104.4Z","armR":"M155.4 103.6L150.9 104.4L136.1 108.6L135.2 109.8L135.2 111.4L136.9 113.4L139.4 122.4L143.4 131.9L147.0 143.4L163.8 138.6L161.3 126.8L156.2 108.6Z","elbowL":"M27.4 140.3L22.1 156.8L25.8 159.6L29.1 161.3L37.2 162.1L41.2 152.3L43.4 145.0Z","elbowR":"M164.1 140.3L148.1 145.0L150.4 152.3L154.3 162.1L162.4 161.3L165.8 159.6L169.4 156.8Z","lowback":"M66.4 152.3L64.4 163.2L63.8 171.9L61.6 184.5L91.0 184.8L95.8 186.2L98.3 185.1L100.2 184.8L129.9 184.5L127.7 171.9L127.1 163.2L125.2 152.3Z","forearmL":"M36.4 163.8L32.2 163.8L29.1 163.2L26.0 161.8L21.6 158.8L14.0 188.7L16.8 189.6L20.4 189.6L22.1 189.0L22.4 187.3L24.1 184.2L32.8 171.1Z","forearmR":"M155.1 163.8L158.8 171.1L167.4 184.2L169.1 187.3L169.4 189.0L171.1 189.6L174.7 189.6L177.5 188.7L170.0 158.8L165.5 161.8L162.4 163.2L159.3 163.8Z","hipL":"M61.3 186.5L59.4 200.5L55.7 213.9L80.1 214.2L84.3 215.0L92.1 217.6L94.6 215.6L94.6 187.6L91.0 186.8Z","hipR":"M130.2 186.5L100.2 186.8L96.6 187.6L96.6 215.6L98.0 216.2L99.4 217.6L107.2 215.0L111.4 214.2L135.8 213.9L132.2 200.5Z","handL":"M13.7 190.7L12.3 196.6L11.2 210.8L14.0 217.3L17.4 220.1L24.4 223.2L26.9 219.2L26.3 213.6L28.0 210.0L28.0 208.9L26.3 205.2L26.3 202.7L27.7 199.6L30.8 196.8L28.3 194.0L25.8 192.6L23.8 190.7L20.4 191.5L16.8 191.5Z","handR":"M177.8 190.7L174.7 191.5L171.1 191.5L167.7 190.7L165.8 192.6L163.2 194.0L160.7 196.8L163.8 199.6L165.2 202.7L165.2 205.2L163.5 208.9L163.5 210.0L165.2 213.6L164.6 219.2L167.2 223.2L168.6 222.9L176.1 218.7L177.5 217.3L180.3 210.8L179.5 198.8Z","hamstringL":"M55.2 215.6L54.0 220.6L52.9 230.2L52.1 250.6L52.4 262.9L52.9 270.5L54.0 277.2L54.0 286.7L65.5 288.1L77.8 289.0L80.4 275.8L87.4 248.4L91.8 219.2L80.1 216.2L58.5 216.2Z","hamstringR":"M136.4 215.6L133.0 216.2L111.4 216.2L99.7 219.2L104.2 248.4L111.2 275.8L113.7 289.0L126.0 288.1L137.5 286.7L137.5 277.2L138.6 270.5L139.2 262.9L139.4 250.6L138.6 230.2L137.5 220.6Z","kneeL":"M53.8 288.7L52.6 300.7L49.8 313.9L69.7 316.4L71.1 310.8L76.4 294.8L77.3 290.9Z","kneeR":"M137.8 288.7L114.2 290.9L115.1 294.8L120.4 310.8L121.8 316.4L141.7 313.9L138.9 300.7Z","calfL":"M49.3 315.8L44.8 332.6L42.8 346.6L43.1 367.6L53.2 367.9L59.1 368.8L61.6 369.6L66.9 351.7L68.3 341.0L68.6 323.4L69.4 318.4L63.0 317.2Z","calfR":"M142.2 315.8L130.8 317.0L122.1 318.4L122.9 323.4L123.2 341.0L124.6 351.7L129.9 369.6L132.4 368.8L138.3 367.9L148.4 367.6L148.7 346.6L146.7 332.6Z","achillesL":"M43.4 369.6L44.8 387.5L44.8 395.9L54.9 396.8L56.0 389.2L61.0 371.3L50.4 369.6Z","achillesR":"M148.1 369.6L141.1 369.6L130.5 371.3L135.5 389.2L136.6 396.8L146.7 395.9L146.7 387.5Z","ankleL":"M44.8 397.9L44.2 402.9L42.3 409.9L42.6 413.6L42.0 415.2L56.3 415.2L56.0 409.1L54.9 403.5L54.9 398.7Z","ankleR":"M146.7 397.9L136.6 398.7L136.6 403.5L135.5 409.1L135.2 415.2L149.5 415.2L149.0 413.6L149.2 409.9L147.3 402.9Z","footL":"M59.6 422.2L56.8 416.9L53.5 417.5L41.7 417.2L41.2 419.7L38.6 423.4L38.4 425.6L39.2 426.7L40.9 427.3L57.4 427.3L58.2 427.0L59.4 425.6Z","footR":"M131.9 422.2L132.2 425.6L133.3 427.0L134.1 427.3L150.6 427.3L152.3 426.7L153.2 425.6L152.9 423.4L150.4 419.7L149.8 417.2L138.0 417.5L134.7 416.9Z"},"c":{"front":{"head":[95.8,35.2],"neck":[95.8,66.8],"chest":[95.8,106.5],"shoulderR":[50.1,90.5],"shoulderL":[141.4,90.5],"armR":[41.4,122.8],"armL":[150.1,122.8],"elbowR":[34.5,146.6],"elbowL":[157.0,146.6],"abdomen":[95.8,165.1],"forearmR":[26.9,166.2],"forearmL":[164.6,166.2],"handR":[19.8,203.7],"handL":[171.7,203.7],"hipR":[76.9,201.0],"hipL":[114.7,200.9],"quadR":[69.8,248.7],"quadL":[121.7,248.7],"kneeR":[63.1,301.7],"kneeL":[128.5,301.7],"shinR":[54.5,352.7],"shinL":[137.0,352.7],"ankleR":[49.0,404.9],"ankleL":[142.5,404.9],"footR":[49.5,420.3],"footL":[142.1,420.3]},"back":{"head":[95.8,28.6],"neck":[95.8,55.8],"upperback":[95.8,107.4],"shoulderL":[47.3,90.9],"shoulderR":[144.2,90.9],"armL":[41.4,123.1],"armR":[150.1,123.1],"elbowL":[32.5,151.6],"elbowR":[159.0,151.6],"lowback":[95.8,169.0],"forearmL":[23.8,174.1],"forearmR":[167.8,174.1],"hipL":[77.0,201.2],"hipR":[114.4,201.2],"handL":[20.0,205.7],"handR":[171.5,205.7],"hamstringL":[69.6,249.5],"hamstringR":[121.9,249.5],"kneeL":[63.0,302.1],"kneeR":[128.5,302.1],"calfL":[55.7,342.4],"calfR":[135.8,342.4],"achillesL":[51.1,381.9],"achillesR":[140.4,381.9],"ankleL":[49.3,407.4],"ankleR":[142.2,407.4],"footL":[49.3,422.5],"footR":[142.2,422.5]}}};
+/* ----- Injury history, opened ----- */
+/* absences.json: { player id: rows } for the players of this season, five
+   seasons back. Loaded when someone opens the card, about 50 KB. */
+var INJ = { all: null, pick: null, open: false, more: false };
+function loadAbsences() {
+  if (INJ.all) return Promise.resolve(INJ.all);
+  return fetchJSON(DATA_BASE + "absences.json", 15000).then(function (p) { return (INJ.all = p.data.players); });
+}
+var INJ_SHADES = ["#ebcfb8", "#dc9f82", "#c4664c", "#9c2f1e"];
+function injShade(games) { return INJ_SHADES[games >= 30 ? 3 : games >= 15 ? 2 : games >= 5 ? 1 : 0]; }
+function partName(k) {
+  var side = /[LR]$/.test(k) ? k.slice(-1) : "", part = side ? k.slice(0, -1) : k, hit = BODY_PARTS.filter(function (p) { return p[0] === part; })[0];
+  return !hit ? "" : side ? (side === "L" ? "Left " : "Right ") + hit[1].toLowerCase() : hit[1];
+}
+function bodyHtml(list) {
+  var parts = byPart(list);
+  return '<div class="body-map">' + ["front", "back"].map(function (v) {
+    var s = BODY_SHAPE[v], c = BODY_SHAPE.c[v];
+    return '<figure><svg viewBox="8 4 ' + (BODY_SHAPE.w - 16) + " " + (BODY_SHAPE.h - 6) + '" role="group" aria-label="' + (v === "front" ? "Front" : "Back") + ' of the body">' +
+      Object.keys(s).map(function (k) {
+        var p = parts[k];
+        return p ? '<path class="hit" data-part="' + k + '" tabindex="0" role="button" aria-label="' + esc(partName(k) + ", out " + p.times + (p.times === 1 ? " time, " : " times, ") + gamesWord(p.games) + " missed") + '" d="' + s[k] + '" style="fill:' + injShade(p.games) + '"/>' : '<path d="' + s[k] + '"/>';
+      }).join("") +
+      Object.keys(s).map(function (k) { var p = parts[k]; return p && p.times > 1 ? '<text x="' + c[k][0] + '" y="' + (c[k][1] + 4.5) + '" class="' + (p.games >= 15 ? "on" : "") + '">' + p.times + "</text>" : ""; }).join("") +
+      "</svg><figcaption>" + (v === "front" ? "<span>Right</span><b>Front</b><span>Left</span>" : "<span>Left</span><b>Back</b><span>Right</span>") + "</figcaption></figure>"; }).join("") + "</div>" +
+    '<p class="body-key"><span>Games missed</span>' + [["1 to 4", 0], ["5 to 14", 1], ["15 to 29", 2], ["30 or more", 3]].map(function (x) { return '<span><i style="background:' + INJ_SHADES[x[1]] + '"></i>' + x[0] + "</span>"; }).join("") + "</p>";
+}
+function timelineHtml(list) {
+  var seasons = [], y; for (y = latestSeason; y > latestSeason - 5; y--) seasons.push(y);
+  var today = new Date(Date.now()).toISOString().slice(0, 10);
+  return '<div class="inj-time"><div class="tl-months"><span></span><div>' + ["Oct", "Nov", "Dec", "Jan", "Feb", "Mar", "Apr", "May", "Jun"].map(function (m) { return "<i>" + m + "</i>"; }).join("") + "</div></div>" + seasons.map(function (s) {
+    var a = parseDate(s + "-10-01"), z = parseDate((s + 1) + "-07-01");
+    function at(d) { return Math.max(0, Math.min(100, 100 * (parseDate(d) - a) / (z - a))); }
+    var mine = list.filter(function (x) { return x.season === s; });
+    return '<div class="tl-row"><span>' + seasonLabel(s) + '</span><div class="inj-track">' + (s === latestSeason ? '<u style="left:' + at(today) + '%"></u>' : "") + mine.map(function (x) {
+      var l = at(x.first), w = Math.max(1.4, at(x.back || x.seen) - l);
+      return '<button type="button" class="inj-bar' + (x.long ? " is-long" : "") + '" data-abs="' + x.first + '" style="left:' + l.toFixed(2) + "%;width:" + w.toFixed(2) + '%" aria-label="' + esc(x.reason + ", " + dayMonth(x.first) + ", " + gamesWord(x.games) + " missed") + '"></button>'; }).join("") + "</div></div>"; }).join("") +
+    '<p class="body-key"><span><i style="background:#c4664c"></i>Out more than a week</span><span><i style="background:#d9b48f"></i>A week or less</span></p></div>';
+}
+function weeksWord(x) {
+  var n = Math.max(1, Math.round((parseDate(x.back || x.seen) - parseDate(x.first)) / 604800000));
+  return n + (n === 1 ? " week" : " weeks");
+}
+function absenceLine(x) {
+  var when = dayMonth(x.first) + " " + x.first.slice(0, 4);
+  return '<li data-row="' + x.first + '"><i style="background:' + (x.long ? "#c4664c" : "#d9b48f") + '"></i><div><strong>' + esc(x.reason) + "</strong><small>" + when +
+    (x.back ? ", back on " + dayMonth(x.back) : x.season === latestSeason ? ", still out" : ", did not play again that season") + "</small></div><span>" + gamesWord(x.games) + (x.long ? "<small>" + weeksWord(x) + "</small>" : "") + "</span></li>";
+}
+function openedHtml(all) {
+  if (!all.length) return '<p class="muted">Never listed as out with an injury since ' + seasonLabel(latestSeason - 4) + ".</p>";
+  var list = INJ.pick ? all.filter(function (a) { return a.first === INJ.pick || aboutPart(a, INJ.pick); }) : all;
+  var games = all.reduce(function (s, a) { return s + a.games; }, 0), parts = byPart(all);
+  var top = Object.keys(parts).sort(function (a, b) { return parts[b].games - parts[a].games; })[0];
+  var few = !INJ.pick && !INJ.more && list.length > 5;
+  return '<div class="inj-sum"><div><strong>' + all.length + "</strong><span>" + (all.length === 1 ? "time" : "times") + " out injured</span></div><div><strong>" + games + "</strong><span>games missed</span></div>" +
+      (top ? "<div><strong>" + esc(partName(top)) + "</strong><span>most games missed, " + parts[top].games + "</span></div>" : "") + "</div>" +
+    "<h5>Season by season</h5>" + timelineHtml(all) +
+    '<div class="inj-two"><div><h5>Where</h5>' + bodyHtml(all) + '</div><div><div class="inj-listhead"><h5>' + (INJ.pick ? esc(partName(INJ.pick) || "This absence") : "Every absence") + "</h5>" + (INJ.pick ? '<button type="button" class="link-btn" data-inj="all">Show all</button>' : "") + "</div>" +
+      '<ul class="inj-list">' + (few ? list.slice(0, 5) : list).map(absenceLine).join("") + "</ul>" + (few ? '<button type="button" class="btn btn-ghost" data-inj="more">Show all ' + list.length + "</button>" : "") + "</div></div>" +
+    '<p class="note">From the NBA’s official injury report since ' + seasonLabel(latestSeason - 4) + ". Illness and rest are not in it. A number on the body is how many times he was out with it. The report does not say how bad an injury was.</p>";
+}
+function drawHistory(id) {
+  var box = $("inj-open"), all = (INJ.all[id] || []).map(readAbsence).sort(function (a, b) { return a.first < b.first ? 1 : -1; });
+  if (!box) return;
+  box.innerHTML = openedHtml(all);
+  function pick(k) {
+    INJ.pick = INJ.pick === k ? null : k; drawHistory(id);
+    /* the keyboard stays where it was */
+    var same = $("inj-open").querySelector('[data-part="' + k + '"], [data-abs="' + k + '"]');
+    if (same) same.focus({ preventScroll: true });
+  }
+  box.querySelectorAll(".hit").forEach(function (p) {
+    var k = p.getAttribute("data-part");
+    p.classList.toggle("is-on", INJ.pick === k);
+    p.addEventListener("click", function () { pick(k); });
+    p.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick(k); } });
+  });
+  var on = INJ.pick && all.filter(function (a) { return a.first === INJ.pick || aboutPart(a, INJ.pick); }).map(function (a) { return a.first; });
+  box.querySelectorAll(".inj-bar").forEach(function (b) {
+    var f = b.getAttribute("data-abs");
+    b.classList.toggle("is-off", !!on && on.indexOf(f) < 0);
+    b.addEventListener("click", function () { pick(f); });
+  });
+  box.querySelectorAll("[data-inj]").forEach(function (b) { b.addEventListener("click", function () { if (b.getAttribute("data-inj") === "all") INJ.pick = null; else INJ.more = true; drawHistory(id); }); });
+}
+function bindHistory(id) {
+  var b = $("inj-toggle");
+  if (!b) return;
+  INJ.pick = null; INJ.more = false;
+  function show() {
+    b.setAttribute("aria-expanded", INJ.open); b.querySelector("span").textContent = INJ.open ? "Close" : "Show timeline"; $("inj-open").hidden = !INJ.open;
+    if (INJ.open) { if (!INJ.all) $("inj-open").innerHTML = '<p class="muted">Loading…</p>'; loadAbsences().then(function () { drawHistory(id); }).catch(function () {
+      if (!$("inj-open")) return;
+      $("inj-open").innerHTML = '<p class="muted">The timeline could not be loaded.</p><button type="button" class="btn btn-ghost">Try again</button>';
+      $("inj-open").querySelector("button").addEventListener("click", show);
+    }); }
+  }
+  b.closest(".history").querySelector(".history-top").addEventListener("click", function (e) { if (e.target.closest(".info-btn")) return; INJ.open = !INJ.open; show(); });
+  show();
+}
 /* ----- Injury history ----- */
 /* injury-history.json: { player id: injuryHistory } for everyone who had an
    injury that counts, made with the other saved files. */
@@ -2139,7 +2293,8 @@ function historyWords(h) {
   return (w.length ? w.join(", ") : "No short injury in the last four weeks and no long one this season or last") + ".";
 }
 function historyHtml(h) {
-  return '<div class="history"><h4>Injury history ' + infoBtn("Injury history", "injury history") + "</h4><p>" + esc(historyWords(h)) + '</p><p class="note">From the official injury report. Long is more than a week.</p></div>';
+  return '<div class="history"><div class="history-top"><div><h4>Injury history ' + infoBtn("Injury history", "injury history") + "</h4><p>" + esc(historyWords(h)) + '</p><p class="note">From the official injury report. Long is more than a week.</p></div>' +
+    '<button type="button" id="inj-toggle" aria-expanded="false" aria-controls="inj-open"><span>Show timeline</span></button></div><div id="inj-open" hidden></div></div>';
 }
 function helpHistory() {
   function box(title, text) { return "<div><strong>" + title + "</strong><p>" + text + "</p></div>"; }
@@ -5484,7 +5639,7 @@ function renderPlayers(el) {
         fmtDate(dates[dates.length - 1]) + ".</p>" : "") + "</section>";
 
     body.innerHTML = '<div class="players-grid">' + rosterHtml + panelHtml + "</div>" + heatHtml;
-    bindCommon(body);
+    bindCommon(body); bindHistory(playerId(me));
     body.querySelectorAll("[data-roster-player]").forEach(function (b) {
       b.addEventListener("click", function () {
         state.player = b.getAttribute("data-roster-player");

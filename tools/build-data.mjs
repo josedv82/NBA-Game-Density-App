@@ -80,26 +80,44 @@ await step("back.json", async () => {
   save("back.json", M.justBack(logs, reports, made.slice(0, 10)));
 });
 
-/* 6. Each player's injury history. Last season's long injuries are asked for
-      once and then kept. If that fails the line stays away, the rest goes on. */
-used.add("last-injuries.json"); used.add("injury-history.json");
+/* 6. Each player's injury history and the timeline of his absences, five
+      seasons back. The four past seasons are asked for once and then kept.
+      A season that fails is asked for again next time, the rest goes on. */
+["past-absences.json", "injury-history.json", "absences.json"].forEach((n) => used.add(n));
 try {
-  if (!fs.existsSync(file("last-injuries.json")) || read("last-injuries.json").season !== season - 1) {
-    const old = list(await get("/v1/players/game-logs?season=" + (season - 1)), "logs"), by = {};
-    (await get("/v1/injuries?season=" + (season - 1))).data.games.forEach((g) => { (by[g.team] = by[g.team] || []).push(g); });
-    if (!old || old.length < 20000) throw new Error("only " + (old || []).length + " player games last season");
-    const absences = M.injuryAbsences(old, by), long = {};
-    Object.keys(absences).forEach((id) => { const n = absences[id].filter((a) => M.isLongInjury(a)).length; if (n) long[id] = n; });
-    save("last-injuries.json", { season: season - 1, long });
+  const PAST = [4, 3, 2, 1].map((n) => season - n);
+  const past = fs.existsSync(file("past-absences.json")) ? read("past-absences.json") : {};
+  Object.keys(past).forEach((y) => { if (!PAST.includes(+y)) delete past[y]; });
+  const byTeam = (games) => { const by = {}; games.forEach((g) => { (by[g.team] = by[g.team] || []).push(g); }); return by; };
+  const failed = [];
+  for (const y of PAST.filter((y) => !past[y]).reverse()) {
+    try {
+      const old = list(await get("/v1/players/game-logs?season=" + y), "logs"), reports = (await get("/v1/injuries?season=" + y)).data.games;
+      if (!old || old.length < 20000 || !reports || reports.length < 2000) throw new Error("not a whole season");
+      past[y] = M.injuryAbsences(old, byTeam(reports));
+      save("past-absences.json", past);
+    } catch (e) { failed.push(y + " (" + e.message + ")"); }
   }
-  const logs = TEAMS.flatMap((t) => read("logs-" + t + ".json").logs), last = read("last-injuries.json").long;
-  const absences = M.injuryAbsences(logs, Object.fromEntries(TEAMS.map((t) => [t, read("injuries-" + t + ".json").games]))), players = {};
-  new Set(Object.keys(absences).concat(Object.keys(last))).forEach((id) => {
-    const h = M.injuryHistory(absences[id], made.slice(0, 10), last[id]);
-    if (h.recent || h.season || h.last) players[id] = h;
-  });
-  save("injury-history.json", { players });
-} catch (e) { kept.push("injury-history.json (" + e.message + ")"); }
+  const logs = TEAMS.flatMap((t) => read("logs-" + t + ".json").logs), today = made.slice(0, 10);
+  const now = M.injuryAbsences(logs, Object.fromEntries(TEAMS.map((t) => [t, read("injuries-" + t + ".json").games])));
+  const ids = [...new Set(logs.map((l) => String(l.player_id)))];
+  if (past[season - 1]) {
+    const players = {};
+    ids.forEach((id) => {
+      const h = M.injuryHistory(now[id], today, (past[season - 1][id] || []).filter(M.isLongInjury).length);
+      if (h.recent || h.season || h.last) players[id] = h;
+    });
+    save("injury-history.json", { players });
+  }
+  if (!failed.length) {
+    const players = {}, row = (y) => (a) => [y, a.last || "", a.first, a.back || "", a.seen, a.games, a.reason];
+    ids.forEach((id) => {
+      const rows = PAST.flatMap((y) => (past[y][id] || []).map(row(y))).concat((now[id] || []).map(row(season)));
+      if (rows.length) players[id] = rows;
+    });
+    save("absences.json", { players });
+  } else kept.push("absences.json (" + failed.join(", ") + ")");
+} catch (e) { kept.push("injury history (" + e.message + ")"); }
 
 /* 7. Files of an older version of this script or an older season go. */
 fs.readdirSync(OUT).filter((f) => !used.has(f)).forEach((f) => fs.unlinkSync(file(f)));

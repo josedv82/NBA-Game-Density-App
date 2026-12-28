@@ -39,7 +39,7 @@ What if a player plays less, or not at all?
 Who is out, who is just back, who is playing more than usual, and each player's
 injury history.
 
-<p><img src="images/players.png" width="880" alt="Denver's players and Nikola Jokić's minutes game by game: 135 in the last seven days against 99 in a usual week" /></p>
+<p><img src="images/players.PNG" width="880" alt="Denver's players and Nikola Jokić's minutes game by game: 135 in the last seven days against 99 in a usual week" /></p>
 
 ## League
 

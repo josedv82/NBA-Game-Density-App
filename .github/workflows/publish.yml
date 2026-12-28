@@ -1,10 +1,11 @@
 name: Publish
 on:
   schedule:
-    # After the data server's rebuild at 09:30 UTC, and more often towards
+    # Hourly through the morning after US games finish (05:17-13:17 UTC),
+    # so final scores land soon after the buzzer, and more often towards
     # tip-off, because teams keep changing their injury report. GitHub can
-    # start scheduled jobs hours late.
-    - cron: "17 0,10,14,17,20,22 * 10-12,1-6 *"
+    # start scheduled jobs hours late, so several chances beat one exact time.
+    - cron: "17 0,5,6,7,8,9,10,11,12,13,14,17,20,22 * 10-12,1-6 *"
   workflow_dispatch:
   push:
     branches: [master]

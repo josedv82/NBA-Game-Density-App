@@ -25,7 +25,7 @@ async function get(url, tries = 4) {
 const list = (p, key) => Array.isArray(p) ? p : p[key] || (Array.isArray(p.data) ? p.data : (p.data || {})[key]);
 const save = (name, data) => fs.writeFileSync(file(name), JSON.stringify({ made, data }));
 const read = (name) => JSON.parse(fs.readFileSync(file(name), "utf8")).data;
-const used = new Set(["made.json"]); // files that belong here, see step 6
+const used = new Set(["made.json"]); // files that belong here, see step 7
 async function step(name, work) {
   used.add(name);
   try { await work(); } catch (e) {
@@ -80,7 +80,28 @@ await step("back.json", async () => {
   save("back.json", M.justBack(logs, reports, made.slice(0, 10)));
 });
 
-/* 6. Files of an older version of this script or an older season go. */
+/* 6. Each player's injury history. Last season's long injuries are asked for
+      once and then kept. If that fails the line stays away, the rest goes on. */
+used.add("last-injuries.json"); used.add("injury-history.json");
+try {
+  if (!fs.existsSync(file("last-injuries.json")) || read("last-injuries.json").season !== season - 1) {
+    const old = list(await get("/v1/players/game-logs?season=" + (season - 1)), "logs"), by = {};
+    (await get("/v1/injuries?season=" + (season - 1))).data.games.forEach((g) => { (by[g.team] = by[g.team] || []).push(g); });
+    if (!old || old.length < 20000) throw new Error("only " + (old || []).length + " player games last season");
+    const absences = M.injuryAbsences(old, by), long = {};
+    Object.keys(absences).forEach((id) => { const n = absences[id].filter((a) => M.isLongInjury(a)).length; if (n) long[id] = n; });
+    save("last-injuries.json", { season: season - 1, long });
+  }
+  const logs = TEAMS.flatMap((t) => read("logs-" + t + ".json").logs), last = read("last-injuries.json").long;
+  const absences = M.injuryAbsences(logs, Object.fromEntries(TEAMS.map((t) => [t, read("injuries-" + t + ".json").games]))), players = {};
+  new Set(Object.keys(absences).concat(Object.keys(last))).forEach((id) => {
+    const h = M.injuryHistory(absences[id], made.slice(0, 10), last[id]);
+    if (h.recent || h.season || h.last) players[id] = h;
+  });
+  save("injury-history.json", { players });
+} catch (e) { kept.push("injury-history.json (" + e.message + ")"); }
+
+/* 7. Files of an older version of this script or an older season go. */
 fs.readdirSync(OUT).filter((f) => !used.has(f)).forEach((f) => fs.unlinkSync(file(f)));
 
 fs.writeFileSync(file("made.json"), JSON.stringify({ made, season, kept }) + "\n");

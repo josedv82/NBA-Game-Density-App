@@ -847,6 +847,12 @@ table.data.schedule-table th:nth-child(2){width:118px}
 .win-switch{display:flex;align-items:center;gap:8px} .what-head span:first-child{width:auto;display:inline-flex;align-items:center;gap:4px} .gloss-see{display:block!important;margin-top:4px!important}
 @media (max-width:700px){.win-switch .seg button{flex:1 1 auto;font-size:14px;padding:6px 7px} #modal-backdrop{padding:10px} #modal{padding:20px 18px;max-height:92vh} .hp-three{grid-template-columns:1fr} .hp-sum{gap:6px 10px} .hp-sum b{font-size:22px} .hp-sum span{font-size:12px}}
 @media (max-width:365px){.win-switch .seg button{font-size:13px;padding:6px 4px}}
+/* Injury history */
+.history{margin:18px 0 4px;padding:14px 16px;border-radius:10px;background:#f7f1e5} .history h4{display:flex;align-items:center;gap:6px;font-size:16px;margin-bottom:6px} .history .note{margin-top:4px}
+.rate-rows{margin:10px 0 8px} .rate-row{display:grid;grid-template-columns:80px minmax(0,1fr) 72px;gap:12px;align-items:center;min-height:30px;font-size:14px} .rate-row strong{text-align:right;white-space:nowrap}
+.rate-track{position:relative;height:10px;border-radius:5px;background:#e9dfcd} .rate-track u{position:absolute;top:0;height:10px;border-radius:5px;background:#a99a7c} .rate-track i{position:absolute;top:-3px;width:3px;height:16px;margin-left:-1.5px;border-radius:2px;background:var(--text)}
+.player-tools>.info-btn{margin-right:auto;align-self:center}
+@media (max-width:700px){.rate-row{grid-template-columns:70px minmax(0,1fr) 66px;gap:8px}}
 
 .model-totals{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cal-row{display:grid;grid-template-columns:92px 1fr 72px;gap:12px;align-items:center;

@@ -47,7 +47,8 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   players out on the newest official report and since when, minutes (or
   load) game by game, his last seven days next to a usual week, and the
   whole roster as a heatmap. Just back lists regulars who
-  are playing again after a short injury absence. Facts only, no risk score and
+  are playing again after a short injury absence. The panel of a
+  player has his injury history in one line. Facts only, no risk score and
   no prediction about who will miss a game.
 - **League**: where a team stands against everyone else: schedule
   density with a strip for every team, rest patterns, Schedule luck (who
@@ -223,6 +224,18 @@ four, 1 for five or more), divided by 240 and multiplied by 100, capped
 at 100. So 36 minutes on a back-to-back scores 75, and 100 always means
 48 minutes on no rest.
 
+**Injury history.** Short injuries (a week or less) in the last four weeks,
+and long ones this season and last, from the official report
+(`injuryAbsences`, `injuryHistory`). Starting a season injured counts too.
+Illness and rest do not count, injury management or recovery only when it lasts
+more than a week. The info window has what this means across the league: with
+none of these injuries 11 players in 100 had a long injury in their next ten
+games, with one or two 17, with three or more 25 (`INJURY_RATES`, 129,648
+player-games since 2019-20, at most two of each kind counted). The order was
+the same in all seven full seasons. It says little about one player: 65% of the
+long injuries happened to players with fewer than three. So the app shows the
+facts and puts no risk on a player.
+
 **Usual week.** The minutes of the four weeks before the last seven days,
 divided by four. The last seven days end at the team's last game, so a
 player who is out shows no minutes. It is exposure, not risk.
@@ -240,7 +253,11 @@ server, which sleeps when nobody uses it. `.github/workflows/publish.yml`
 runs `tools/build-data.mjs` six times a day in season and publishes the
 result with GitHub Pages (Settings, Pages, Source must be "GitHub
 Actions"). The files hold the server's own answers: five seasons of
-schedule, this season's player games and this season's injury reports.
+schedule, this season's player games and this season's injury reports, and what
+the script works out from them: who is just back (`back.json`) and each player's
+injury history (`injury-history.json`). For the last one it asks once for last
+season's games and reports and keeps only the number of long injuries
+(`last-injuries.json`).
 They are not stored in the repo. The server is still asked for anything
 that is not saved: past seasons' player games and injury reports. If
 the saved schedule is over 14 hours old, the app also asks the server
@@ -270,7 +287,7 @@ long, a list that has not been sent yet, a newer version), the Cup final staying
 the Next stretch sums, pinch points, earliest sleep, next road trip and
 game picker groups, win chance showing for the next game only and the
 model-Elo arrow labels, the steps and their questions, What if and its
-minutes, the verdict sentences on
+minutes, the injury history, the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
 2026 (`tests/fixture-2026-12-24.json`). Those figures use the Classic

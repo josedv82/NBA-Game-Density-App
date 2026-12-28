@@ -1,6 +1,6 @@
 # NBA Schedule Density
 
-This is a demo app to show how the data from airball R package and airball-API can be used for schedule analysis. The app showcases various analysis at a team and player level as well as descriptive and predictive modeling. 
+This is a demo app to showcase how the data from [airball R package](https://github.com/josedv82/airball) and [airball-API](https://github.com/josedv82/airball_api) can be used for schedule analysis. Predictions and win chance shown throughout the app come from the predictive model work I've explained [here](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier). The app showcases various types of schedule, load, travel and injurt analysis and dashboards at a team and player level. Please visit the links mentioned above for anything related to the data used in this project and its extraction.
 
 **[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
 works on a phone too.

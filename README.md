@@ -30,6 +30,10 @@ Who is likely to win, and what are the biggest factors?
 
 <p><img src="images/win-chance.PNG" width="720" alt="Win chance: Denver 57 percent, with arrows for what helps each team" /></p>
 
+How did the model get there? Step by step, in plain words.
+
+<p><img src="images/step-by-step.png" width="720" alt="Step by step: a line from two equal teams to Denver's 57 percent, with a short explanation of the game under it" /></p>
+
 What if a player plays less, or not at all?
 
 <p><img src="images/what-if.PNG" width="720" alt="What if: without Nikola Jokić Denver go from 57 to 36 percent, likely 18 to 23 points less" /></p>

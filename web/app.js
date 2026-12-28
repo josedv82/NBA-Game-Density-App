@@ -1053,17 +1053,17 @@ function plainFactor(name, v, H, A) {
 }
 /* ---------- Step by step (pure, tested) ---------- */
 /* One game walked through the model. file is steps-<season>.json, made by
-   generate_predictions.py in the model's repo: four big moves, then 250 small
+   generate_predictions.py in the model's repo: four big questions, then 250 small
    trees, each of them one or two questions. Returns null when the file has no
    steps for this game, else the home team's chance
-   start: in a game of two equal teams, first: after each big move, and
+   start: in a game of two equal teams, first: after each big question, and
    steps: [{ chance, asked: [{ key, limit, value, below }] }] */
 function walkSteps(file, factors, id) {
   var game = file && file.games && file.games[id];
   if (!game) return null;
   var model = file.models[game[0]], values = game[1], sum = game[2] == null ? model.start : game[2];
   function chance() { return 1 / (1 + Math.exp(-sum)); }
-  /* game[3]: the big moves of the first estimate, before the small steps */
+  /* game[3]: the big questions of the first estimate, before the small steps */
   var sofar = model.start, out = { start: game[3] ? 1 / (1 + Math.exp(-model.start)) : chance(), first: (game[3] || []).map(function (x) {
     sofar += x; return 1 / (1 + Math.exp(-sofar)); }), steps: [] };
   model.trees.forEach(function (node) {
@@ -1150,9 +1150,9 @@ function stepWords(ask, H, A) {
       : out("Has " + X + " lost over " + n(T, 0) + " in a row?", below, streak(v));
   }
   function record() { return own("Has " + X + " won ", " of its games", pct, 100, 0); }
-  function strength() { return own("Is " + possessive(X) + " Elo ", "", plain, 1, 0); }
+  function strength() { return own("Is " + possessive(X) + " strength (Elo) ", "", plain, 1, 0); }
   function trip() { return own("Did " + X + " travel ", " to get here", km, 1000, 0, v < 0.0005 ? "No travel" : null); }
-  function outs() { return own("Are " + possessive(X) + " absences worth ", " a game", mins, 1, 0, v < 0.05 ? "Nobody out" : null); }
+  function outs() { return own("Do " + possessive(X) + " missing players usually play ", " in total", mins, 1, 0, v < 0.05 ? "Nobody out" : null); }
   function played(d) { return gap(H, A, has("played"), function (x, k) { return n(x, k); }, " more in " + d + " days", 1, 0, "Has " + H + " played as many games in " + d + " days, or more?"); }
   function travelled(d) { return gap(H, A, has("travelled"), km, " more in " + d + " days", 1000, 0, "Has " + H + " travelled as far in " + d + " days, or further?"); }
 
@@ -1187,7 +1187,7 @@ function stepWords(ask, H, A) {
     "Home Elo": strength, "Away Elo": strength,
     "Elo difference": function () { return gap(H, A, function (t) { return "With home court, is " + t; }, plain, " Elo stronger", 1, 0, "With home court, is " + H + " as strong, or stronger?"); },
     "Home minutes unavailable": outs, "Away minutes unavailable": outs,
-    "Availability advantage (minutes)": function () { return gap(A, H, function (t) { return "Are " + possessive(t) + " absences worth"; }, mins, " a game more", 1, 0, "Are " + possessive(A) + " absences worth as much, or more?"); },
+    "Availability advantage (minutes)": function () { return gap(A, H, function (t) { return "Do " + possessive(t) + " missing players usually play"; }, mins, " more than " + possessive(T > 0 ? H : A), 1, 0, "Do " + possessive(A) + " missing players usually play as much as " + possessive(H) + ", or more?"); },
     "Players out, difference": function () { return gap(A, H, function (t) { return "Is " + t + " missing"; }, players, " more", 1, 0, "Is " + A + " missing as many players, or more?"); },
     "Elo difference x rest advantage": function () { return pair("Is the stronger team clearly more rested?", "Is the stronger team clearly less rested?"); },
     "Win % difference x rest advantage": function () { return pair("Is the team with the better record more rested?", "Is the team with the better record less rested?"); },
@@ -1234,9 +1234,9 @@ function forceRows(factors, p) {
   }).sort(function (a, b) { return b.shap - a.shap; });
 }
 
-/* The four big moves in words: [title, one word for the chart, what the model
+/* The four big questions in words: [title, one word for the chart, what the model
    saw]. game is one game of steps-<season>.json:
-   [which model, the inputs, start of the small steps, the big moves, topics] */
+   [which model, the inputs, start of the small steps, the four big questions, topics] */
 function moveWords(names, game, H, A) {
   function v(n) { return game[1][names.indexOf(n)]; }
   function by(x, unit, dp, words) {
@@ -1245,16 +1245,92 @@ function moveWords(names, game, H, A) {
   }
   var h = v("Home back-to-back"), a = v("Away back-to-back"), eh = v("Home Elo (model)"), ea = v("Away Elo (model)");
   return [["How strong are the teams?", "Strength", by(eh == null || ea == null ? null : eh - ea, "Elo", 0, "is stronger")],
-    ["Who can play?", "Players", by(v("Players available, difference (points)"), "", 1, "has the better players available")],
+    ["Who can play?", "Players", (v("Players available, difference (points)") == null ? "Not known yet. The model then leans a little to the home team." : by(v("Players available, difference (points)"), "", 1, "has the better players available"))],
     ["Who wins by more?", "Margin", by(v("Scoring margin difference"), "", 1, "has the better scoring margin")],
-    ["Who played yesterday?", "B2B", h && a ? "Both teams did." : h || a ? "Only " + (h ? H : A) + "." : "Neither team."]];
+    ["Who played yesterday?", "B2B", h && a ? "Both teams did." : h || a ? "Only " + (h ? H : A) + " did." : "Neither team did."]];
 }
-/* What the small steps used most. game[4] holds how far each of the seven
-   topics moved them, in the order of TOPICS in generate_predictions.py. */
-var SMALL_TOPICS = ["missing minutes", "rest", "travel", "recent games", "past results", "team strength", "the arena"];
-function smallTopics(game) {
-  return game[4].map(function (x, i) { return [SMALL_TOPICS[i], Math.abs(x)]; }).sort(function (a, b) { return b[1] - a[1]; })
-    .slice(0, 2).map(function (x) { return x[0]; });
+/* ---------- The corrections of Step by step (pure, tested) ----------
+   The model corrects itself in 250 small steps and comes back to the same
+   questions many times. Here the steps are added up by the topic of their first
+   question, biggest first. show: how many get a place of their own; the others are
+   added up in one last place. The end is always the same win chance. */
+/* The topic of an input, as in TOPICS in generate_predictions.py. */
+var STEP_TOPICS = [[/unavailable|availability|Players out/i, "missing players"], [/^(Rest advantage x travel|.*(travel|time-zone))/i, "travel"], [/previous|3-in-4|4-in-6/, "recent games"],
+  [/rest|back-to-back/i, "rest"], [/win %|streak|margin/i, "past results"], [/Elo/, "team strength"], [/elevation|altitude|Neutral/, "the arena"]];
+function stepTopic(key) {
+  for (var i = 0; i < STEP_TOPICS.length; i++) if (STEP_TOPICS[i][0].test(key)) return STEP_TOPICS[i][1];
+  return key;
+}
+function logOdds(p) { return Math.log(p / (1 - p)); }
+function stepCorrections(walk, show) {
+  var at = logOdds(walk.first.length ? walk.first[walk.first.length - 1] : walk.start), sum = at, by = {}, all = [];
+  walk.steps.forEach(function (s, i) {
+    var now = logOdds(s.chance), id = s.asked.length ? stepTopic(s.asked[0].key) : "the average game", c = by[id];
+    if (!c) all.push(c = by[id] = { name: id, asked: [], also: {}, times: 0, push: 0, steps: [] });
+    c.times++; c.push += now - at; c.steps.push([i, now - at]); at = now;
+    s.asked.forEach(function (a) { var t = stepTopic(a.key); if (t === id) c.asked.push(a); else c.also[t] = (c.also[t] || 0) + 1; });
+  });
+  all.forEach(function (c) { c.asked = mainAsked(c.asked); });
+  all.sort(function (a, b) { return Math.abs(b.push) - Math.abs(a.push); });
+  var list = all.slice(0, show), rest = all.slice(show);
+  if (rest.length) list.push({ rest: rest.length, times: rest.reduce(function (n, c) { return n + c.times; }, 0), push: rest.reduce(function (n, c) { return n + c.push; }, 0) });
+  list.forEach(function (c) { sum += c.push; c.chance = 1 / (1 + Math.exp(-sum)); });
+  return { all: all, list: list };
+}
+/* The questions to show for a correction, three at most: what it asked most,
+   and first the ones with a number of their own. The same thing is asked with
+   several limits; the closest one on each side of the value says it all: a
+   team with 5 that is under 17 is under 30 too. */
+function mainAsked(asked) {
+  var n = {}, near = {}, keys = [], first = [], more = [];
+  asked.forEach(function (a) {
+    if (!n[a.key]) { n[a.key] = 0; near[a.key] = {}; keys.push(a.key); }
+    n[a.key]++;
+    var side = a.below || a.value == null ? "under" : "over", now = near[a.key][side];
+    if (!now || (side === "under" ? a.limit < now.limit : a.limit > now.limit)) near[a.key][side] = a;
+  });
+  function both(k) { return / x /.test(k) ? 1 : 0; } /* two inputs multiplied */
+  keys.sort(function (a, b) { return both(a) - both(b) || n[b] - n[a]; }).forEach(function (k) {
+    var two = [near[k].under, near[k].over].filter(Boolean).sort(function (a, b) { return Math.abs(a.limit - a.value) - Math.abs(b.limit - b.value); });
+    first.push(two[0]); if (two[1]) more.push(two[1]);
+  });
+  return first.concat(more).slice(0, 3).sort(function (a, b) { return keys.indexOf(a.key) - keys.indexOf(b.key); });
+}
+function capital(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function pointsWords(d) {
+  var a = Math.abs(d), n = a.toFixed(1);
+  return a < 0.05 ? "less than 0.1 points" : n + (n === "1.0" ? " point" : " points");
+}
+/* What a stop did to the chance of team T, in percent before and after. */
+function moveWord(before, after, T) {
+  var d = after - before, a = before.toFixed(1), b = after.toFixed(1);
+  if (Math.abs(d) < 0.005) return "So nothing changes.";
+  if (a === b || Math.abs(d) < 0.05) return "So " + T + " goes " + (d > 0 ? "up" : "down") + " by less than 0.1 points.";
+  return "So " + T + " goes " + (d > 0 ? "up" : "down") + " from " + a + "% to " + b + "%.";
+}
+/* The whole game in a few sentences. o: { start, moves: [4 changes], facts,
+   fix, about, end }, all in points for T; home: the home team. */
+function winStory(o, T, O, home) {
+  var nouns = [["Team strength", "gives"], ["The available players", "give"], ["The scoring margin", "gives"], ["The back-to-back", "costs"]];
+  function who(d) { return d > 0 ? T : O; }
+  function pts(d) { var n = Math.round(Math.abs(d)); return n + (n === 1 ? " point" : " points"); }
+  var by = o.moves.map(function (d, i) { return [d, i]; }).filter(function (x) { return Math.abs(x[0]) >= 0.5; }).sort(function (a, b) { return Math.abs(b[0]) - Math.abs(a[0]); });
+  var s = [home + " starts at " + Math.round(home === T ? o.start : 100 - o.start) + "%" + (home === T ? "" : " and " + T + " at " + Math.round(o.start) + "%") + ", because the home team wins more often."];
+  if (!by.length) s.push("The four big questions change very little, because the teams are so close.");
+  else {
+    var i = by[0][1], fact = /^Not known/.test(o.facts[i]) ? "it is not known yet how good the available players are, and then the model leans a little to the home team" : i === 3 ? o.facts[3].replace(/ did\.$/, " played yesterday").replace(/^Only/, "only") : o.facts[i].replace(/\.$/, "");
+    s.push("What counts most after that: " + fact.replace(/^Both/, "both") + ". That adds " + pts(by[0][0]) + " to " + possessive(who(by[0][0])) + " win chance.");
+    var last = who(by[0][0]), more = by.slice(1).map(function (x, j) {
+      var n = nouns[x[1]], team = who(x[0]), same = team === last; last = team;
+      if (x[1] === 3) return (j ? "the" : "The") + " back-to-back costs " + (team === T ? O : T) + " " + pts(x[0]);
+      return (j ? n[0].charAt(0).toLowerCase() + n[0].slice(1) : n[0]) + " " + (same ? n[1].replace("give", "add") : n[1] + " " + team) + " " + pts(x[0]);
+    });
+    if (more.length) s.push((more.length > 1 ? more.slice(0, -1).join(", ") + " and " : "") + more[more.length - 1] + ".");
+  }
+  s.push(Math.abs(o.fix) < 0.5 ? "The small corrections at the end change almost nothing."
+    : "The small corrections at the end give " + who(o.fix) + " " + pts(o.fix) + ", and the biggest one is about " + o.about + ".");
+  s.push("That makes " + o.end + "% for " + T + ".");
+  return s;
 }
 /* ---------- What if (pure, tested) ----------
    The win chance again with other minutes for the players. It uses the same
@@ -1641,7 +1717,7 @@ if (typeof module !== "undefined" && module.exports) {
     sleepEstimate, pinchPoints, nextRoadTrip, stretchVerdict,
     indexPredictions, predictionFor, winPct, winAllowed, factorValue, forceRows, gameGroups,
     COMPARE_LEVEL, plainFactor, mainFactors, walkSteps, roundPair, stepWords, askedWords,
-    moveWords, smallTopics, treesSum, readPlayer, lineupStrength, whatIfValues, whatIfChance, ringArc,
+    moveWords, stepCorrections, stepTopic, pointsWords, moveWord, winStory, treesSum, readPlayer, lineupStrength, whatIfValues, whatIfChance, ringArc,
     isTired, nightOf, nightCost, nightCounts, nightTable, signed, chanceBy, tiredSwing,
     teamReports, reportFor, listedPlayers, absences, recentAbsences, withNewer, justBack, injuryAbsences, isLongInjury, injuryHistory, bodyPart, readAbsence, aboutPart, byPart, nameList };
 }
@@ -2390,7 +2466,7 @@ var GLOSSARY = [
   ["Difficulty","How hard one game is for one team, base 50. Opponent strength and form, rest difference, home or away, travel, density profile, altitude, and who is out when listings are counted. Out and Doubtful count as a whole player, Questionable as half a player. Not a win probability."],
   ["Win chance","The model's estimate that this team wins, from 1 to 99%. Only for each team's next game, because form, strength and injuries change after every game. It uses team strength, who is out and the schedule, and is worked out again seven times a day. Changing Weights does not change it."],
   ["SHAP contribution","How far one factor pushed this prediction. Under Biggest factors on Game, right helps the home team and left helps the away team; longer means it mattered more. Select an arrow to see its SHAP number. It shows what the model leaned on, not proof that the factor caused the result."],
-  ["Step by step","The route of the model to its win chance, from left to right. Above the middle line your team is the favourite, below it the opponent. Every game starts from two equal teams. Four big moves follow: how strong the teams are, how good the available players are, their scoring margins and who is on a back-to-back. Then come 250 small steps. Each one asks one or two questions about the game and corrects the chance a little. The line ends at the win chance on the card."],
+  ["Step by step","The route of the model to its win chance, from left to right. Above the middle line your team is the favourite, below it the opponent. Every game starts from two equal teams. Four big questions follow: how strong the teams are, how good the available players are, their scoring margins and who played yesterday. Then the model corrects itself in 250 small steps. The app adds up the steps with the same topic and shows the biggest first. The line ends at the win chance on the card."],
   ["Player score","A player's impact on winning, from his box scores and from how his team did when he played, this season and last. 75 is an average player and 99 is the top. The light end of the ring is the likely range: the score again with other samples of past games. Box scores miss most of what a player does on defence, so good defenders can score too low."],
   ["What if","The win chance again with other minutes for the players. When a player plays less, his teammates share his minutes. The likely range comes from working out the player scores and the model again with other samples of past games. It is an estimate for one game, and it does not know what rest does for the next ones."],
   ["Injury history","From the NBA's official report: short injuries (a week or less) in the last four weeks, and long ones this season and last. Across the league, players with more of them get injured more often. It does not say what will happen to one player."],
@@ -2455,7 +2531,7 @@ function tfDaysHtml(r) {
    Every "i" opens its own window. The picture uses the game on the screen
    when there is one, with numbers on it that the list below explains. */
 var HELP = {
-  "Win chance": helpWin, "Biggest factors": helpMoved, "Step by step": helpSteps, "What if": helpWhatIf,
+  "Win chance": helpWin, "Biggest factors": helpMoved, "Step by step": helpSteps, "Why it repeats": helpRepeat, "All corrections": helpAll, "What if": helpWhatIf,
   "Player score": helpScore, "Difficulty": helpDifficulty, "Player load": helpLoad, "Minutes chart": helpMinutes,
   "Season chart": helpSeason, "Pinch point": helpPinch, "Injury report": helpReport, "Just back": helpBack, "Injury history": helpHistory
 };
@@ -2569,37 +2645,96 @@ function helpMoved(c) {
 }
 
 /* ----- Step by step ----- */
+function stepsOnScreen(c) { return !!(STEP.path && STEP.stops && c.p && STEP.id === c.p.id && state.view === "game" && state.winView === "steps"); }
 function helpSteps(c) {
-  var all, k = 4, us = c.us || "Your team", them = c.them || "The opponent", real = STEP.path && c.g && state.view === "game" && state.winView === "steps";
-  if (real) { k = STEP.path.first.length; all = []; for (var i = 0; i <= stepLast(); i++) all.push(stepChance(i, c.g.is_home)); }
-  else { all = [44, 47, 52, 58, 58]; for (var j = 1; j <= 50; j++) all.push(58 - 3 * j / 50); }
-  var end = Math.round(all[all.length - 1]);
+  var k = 4, us = c.us || "Your team", them = c.them || "The opponent", real = stepsOnScreen(c), all = real ? STEP.stops : [44, 47, 52, 58, 58, 57, 56.2, 55.6, 55.2, 54.9, 54];
+  if (real) k = STEP.path.first.length;
+  var end = Math.round(all[all.length - 1]), n = all.length - 1;
   return { lead: "How the model got to its win chance, one thing at a time. Read it from left to right.",
     html: hpPic(0) + helpKey([["Above the middle line", us + " is the favourite. Below it, " + them + " is."],
-      ["Each open dot", "is where the chance stood after one big question: how strong the teams are, who can play, who wins by more and who played yesterday."],
-      ["The last part", "is 250 small steps. Each asks one or two questions and corrects the chance a little."],
+      ["Four big questions", "come first: how strong the teams are, who can play, who wins by more and who played yesterday."],
+      ["Then the corrections.", "The model takes 250 small steps. Each one asks one or two questions and moves the chance a little. The app adds up the steps with the same topic and shows the biggest first."],
       ["The end of the line", "is the win chance on the card" + (real ? ", " + end + "%." : ".")]]) +
+      "<h3>Why a chance can move when the answer is No</h3><p>A No is information too. If a team is not missing many players, that is good for that team. The model knows from past games how often teams with the same answers won.</p>" +
       "<h3>Good to know</h3><ul><li>Every game starts from two equal teams, where the home team wins a bit more than half the time.</li>" +
-      "<li>Press Play to go through it, or drag along the line.</li><li>The order matters a little. With another order each move would be slightly different, but the end would be the same.</li></ul>",
+      "<li>Press Play to go through it, or tap a point on the line.</li><li>With another order each move would be slightly different, but the end would be the same.</li>" +
+      "<li>The model shows what went with winning in past games. It does not prove what decides a game.</li></ul>",
+    extra: ["Why does it repeat questions?", function () { openHelp("Why it repeats"); }],
     pics: [function (W) {
-      var H = 210, L = 8, R = 16, T = 8, B = 8, far = Math.max.apply(null, all.map(function (v) { return Math.abs(v - 50); })), half = Math.max(9, far * 1.35), n = all.length - 1;
-      function x(i) { return L + (W - L - R) * (i <= k ? i * 0.17 : k * 0.17 + (1 - k * 0.17) * (i - k) / (n - k)); }
+      var H = 210, L = 8, R = 16, T = 8, B = 8, far = Math.max.apply(null, all.map(function (v) { return Math.abs(v - 50); })), half = Math.max(9, far * 1.35);
+      function x(i) { return L + (W - L - R) * (i <= k ? i * MOVE_WIDTH : k * MOVE_WIDTH + (1 - k * MOVE_WIDTH) * (i - k) / (n - k)); }
       function y(v) { return T + (H - T - B) * (50 + half - v) / (2 * half); }
       var pts = [[x(0), y(all[0])]], mid = y(50);
-      for (var i = 1; i <= k; i++) for (var t = 1; t <= 12; t++) { var u = t / 12; pts.push([x(i - 1) + (x(i) - x(i - 1)) * u, y(all[i - 1] + (all[i] - all[i - 1]) * u * u * (3 - 2 * u))]); }
-      for (i = k + 1; i <= n; i++) pts.push([x(i), y(all[i])]);
+      for (var i = 1; i <= n; i++) for (var t = 1; t <= 12; t++) { var u = t / 12; pts.push([x(i - 1) + (x(i) - x(i - 1)) * u, y(all[i - 1] + (all[i] - all[i - 1]) * u * u * (3 - 2 * u))]); }
       var d = pts.map(function (q) { return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("L");
       var b = '<defs><clipPath id="hp-up"><rect width="' + W + '" height="' + mid + '"/></clipPath><clipPath id="hp-down"><rect y="' + mid + '" width="' + W + '" height="' + (H - mid) + '"/></clipPath></defs>' +
-        hpRect(L, T, W - L - R, mid - T, "fill:#f7f3ea") + hpRect(L, mid, W - L - R, H - B - mid, "fill:#f3ead9");
+        hpRect(L, T, W - L - R, mid - T, "fill:#f7f3ea") + hpRect(L, mid, W - L - R, H - B - mid, "fill:#f3ead9") + hpLine(x(k), T, x(k), H - B, "hp-dash");
       ["up", "down"].forEach(function (s) { b += '<g clip-path="url(#hp-' + s + ')" class="walk-' + s + '"><path class="walk-area" d="M' + x(0) + " " + mid + "L" + d + "L" + x(n) + " " + mid + 'Z"/><path class="walk-line" d="M' + d + '"/></g>'; });
       b += hpLine(L, mid, W - R, mid, "walk-mid");
-      for (i = 0; i <= k; i++) b += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(all[i]) + '" r="4.5"/>';
+      for (i = 0; i < n; i++) b += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(all[i]) + '" r="' + (i <= k ? 4.5 : 3.5) + '"/>';
       b += '<circle class="walk-end ' + (all[n] < 50 ? "theirs" : "mine") + '" cx="' + x(n) + '" cy="' + y(all[n]) + '" r="6.5"/>';
       function off(i, dy) { var at = y(all[i]) + (all[i] >= 50 ? -dy : dy); return at < T + 12 ? y(all[i]) + dy : at > H - B - 12 ? y(all[i]) - dy : at; }
       var m = Math.round((k + n) / 2);
       return hpSvg(W, H, "The line of the win chance, from " + Math.round(all[0]) + "% to " + end + "%", b + hpText(L + 36, T + 22, us, "hp-strong", "start") + hpText(L + 36, H - B - 12, them, "hp-strong", "start") +
         hpMark(L + 18, T + 17, 1) + hpMark(x(2), off(2, 24), 2) + hpMark(x(m), off(m, 24), 3) + hpMark(x(n) - 6, off(n, 27), 4));
     }] };
+}
+
+/* ----- Why the model asks the same thing many times ----- */
+function helpRepeat(c) {
+  var real = stepsOnScreen(c), k, fix = null, H, A, name, T = c.us, O = c.them, n;
+  if (real) {
+    k = STEP.path.first.length; H = c.g.is_home ? T : O; A = c.g.is_home ? O : T; n = STEP.n == null ? 0 : STEP.n - k - 1;
+    fix = STEP.fixes.list[n] && !STEP.fixes.list[n].rest && n >= 0 ? STEP.fixes.list[n] : STEP.fixes.list[0]; name = capital(fix.name);
+  }
+  var at = [52]; while (at.length < 9) at.push(at[at.length - 1] + (56 - at[at.length - 1]) * 0.24);
+  /* the steps in the order of the model, in points of the chance here */
+  var slope = real ? 100 * STEP.path.steps[249 < STEP.path.steps.length ? 249 : STEP.path.steps.length - 1].chance : 50; slope = slope * (100 - slope) / 100;
+  var total = fix ? Math.abs(fix.push * slope) : 0, helps = fix ? (fix.push > 0 ? H : A) : "";
+  return { title: "Why the model repeats a question", lead: "It learns in 250 very small steps, so that no single question decides too much. If a question still helps, the model asks it again.",
+    html: "<h3>Small steps towards what really happened</h3>" + '<p class="note">Example. The real steps are much smaller.</p>' + hpPic(0) +
+      helpKey([["The dashed line", "is what happened in past games with the same answer: the home team won 56 of 100."], ["The model said 52,", "so it was too low. It asks the question and moves up a little."],
+        ["It asks again.", "Same question, same answer, one more small step. That is why the chance keeps moving."], ["The gap is almost closed.", "This question has little left to add, so the model looks at other things."]]) +
+      (fix ? "<h3>In this game</h3><p><b>" + esc(name) + "</b>: " + fix.times + " of the " + STEP.path.steps.length + " steps start with a question about this. Each dark line is one of them.</p>" + hpPic(1) +
+        "<p>" + esc("Each step gives " + helps + " only about " + (total / fix.times).toFixed(total / fix.times < 0.0095 ? 3 : 2) + " points. All " + fix.times + " together give about " + pointsWords(total) + ".") + "</p>" : "") +
+      "<h3>Why not one big step?</h3><p>A model that makes big steps learns its past games by heart and does worse on new ones. With small steps it only keeps what holds up in many games.</p>",
+    extra: real ? ["See all corrections", function () { openHelp("All corrections"); }] : null,
+    pics: [function (W) {
+      var H = 210, L = 44, R = 14, T = 30, B = 34, b = "", lo = 51.4, hi = 56.6;
+      function x(i) { return L + 16 + (W - L - R - 34) * i / (at.length - 1); }
+      function y(v) { return H - B - (H - T - B) * (v - lo) / (hi - lo); }
+      [52, 54, 56].forEach(function (v) { b += hpLine(L, y(v), W - R, y(v), v === 56 ? "hp-dash" : "hp-grid") + hpText(L - 7, y(v) + 4, v + "%", "", "end"); });
+      b += '<path class="hp-avg" d="M' + at.map(function (v, i) { return (i ? "H" + x(i).toFixed(1) + "V" : x(i).toFixed(1) + " ") + y(v).toFixed(1); }).join("") + '"/>';
+      at.forEach(function (v, i) { b += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(v) + '" r="4.5"/>'; });
+      return hpSvg(W, H, "Example: from 52% the model moves in small steps towards 56%, what happened in past games", b + hpText((L + W - R) / 2, H - 8, "Every dot: the same question, asked again") +
+        hpText(L + 30, y(56) - 9, "What really happened", "hp-strong", "start") + hpMark(L + 13, y(56) - 14, 1) + hpMark(x(0), y(at[0]) - 24, 2) + hpMark(x(2.5), y(at[2]) + 22, 3) + hpMark(x(8), y(at[8]) + 27, 4));
+    }].concat(fix ? [function (W) {
+      var H = 158, L = 4, R = 4, T = 26, base = 100, N = STEP.path.steps.length, b = "", sum = 0, d = "M" + L + " " + base, big = 0, run = [];
+      function x(i) { return L + (W - L - R) * i / N; }
+      fix.steps.forEach(function (s) { sum += s[1]; run.push([s[0], sum]); big = Math.max(big, Math.abs(sum)); });
+      function y(v) { return base - (base - T) * Math.abs(v) / (big || 1); }
+      run.forEach(function (r) { d += "H" + x(r[0] + 0.5).toFixed(1) + "V" + y(r[1]).toFixed(1); });
+      d += "H" + (W - R);
+      for (var i = 0; i < N; i++) b += hpLine(x(i + 0.5).toFixed(1), 112, x(i + 0.5).toFixed(1), 132, "fix-tick");
+      run.forEach(function (r) { b += hpLine(x(r[0] + 0.5).toFixed(1), 107, x(r[0] + 0.5).toFixed(1), 137, "fix-tick on"); });
+      return hpSvg(W, H, name + " in " + fix.times + " of " + N + " steps, together " + pointsWords(total) + " for " + helps, '<path d="' + d + "V" + base + 'H4Z" style="fill:#f3ead9"/><path class="hp-avg" d="' + d + '"/>' + hpLine(L, base, W - R, base, "walk-mid") + b +
+        hpText(L, 153, "Step 1", "", "start") + hpText(W - R, 153, "Step " + N, "", "end") + hpText(L, 16, "Added up for " + helps + ": " + pointsWords(total), "hp-strong", "start"));
+    }] : []) };
+}
+
+/* ----- All the corrections of one game ----- */
+function helpAll(c) {
+  if (!stepsOnScreen(c)) return helpSteps(c);
+  var T = c.us, O = c.them, end = STEP.stops[stepLast()], from = STEP.stops[STEP.path.first.length];
+  /* every row in points of the chance; the rows add up to the total */
+  var total = end - from, sum = STEP.fixes.all.reduce(function (n, x) { return n + x.push; }, 0), sign = c.g.is_home ? 1 : -1, one = Math.abs(sum) < 1e-9 ? end * (100 - end) / 100 : total / (sign * sum);
+  var rows = STEP.fixes.all.map(function (x) { var also = Object.keys(x.also).sort(function (a, b) { return x.also[b] - x.also[a]; }).slice(0, 2); return { name: capital(x.name), times: x.times, also: also, d: sign * x.push * one }; }), max = Math.max.apply(null, rows.map(function (r) { return Math.abs(r.d); }).concat([0.01]));
+  return { title: "All the corrections in this game", lead: "The 250 small steps of the model, added up by their first question. Numbers are points of win chance for " + T + ".",
+    html: '<p class="hp-legend"><span><i style="background:var(--text)"></i>Helps ' + esc(T) + '</span><span><i style="background:var(--tan)"></i>Helps ' + esc(O) + "</span></p>" +
+      '<div class="fix-list">' + rows.map(function (r) {
+        return '<div class="fix-row"><span>' + esc(r.name) + "<small>" + (r.times === 1 ? "1 step" : r.times + " steps") + esc(r.also.length && r.times > 1 ? ", some also about " + r.also.join(" and ") : "") + '</small></span><span class="fix-bar"><i class="' + (r.d >= 0 ? "mine" : "theirs") + '" style="width:' + (50 * Math.abs(r.d) / max).toFixed(1) + '%"></i></span><strong>' + signedPoints(r.d) + "</strong></div>"; }).join("") +
+      '<div class="fix-row fix-total"><span>All together<small>' + STEP.path.steps.length + " steps</small></span><span></span><strong>" + signedPoints(total) + "</strong></div></div>",
+    extra: ["Why does it repeat questions?", function () { openHelp("Why it repeats"); }] };
 }
 
 /* ----- What if ----- */
@@ -3767,7 +3902,7 @@ function forceHtml(p, home, away, chosen) {
 }
 /* ----- Win chance, step by step ----- */
 /* Loaded only when someone opens it: about 60 KB for this season. */
-var STEP = { x: null, y: null, n: null, path: null, mine: null };
+var STEP = { x: null, y: null, n: null, path: null, mine: null, fixes: null, stops: null, words: null, id: null };
 function loadSteps() {
   var season = state.season;
   if (state.stepsStatus === "loading") return;
@@ -3890,7 +4025,7 @@ function winDetailHtml(p, g, o) {
      browser. Never show steps that end somewhere else than the win chance. */
   if (!walk || !walk.first.length || Math.abs(walk.steps[walk.steps.length - 1].chance - p.p) > 0.002)
     return '<p class="muted">There are no steps for this game.</p>';
-  STEP.path = walk; STEP.mine = winPct(p, g.is_home); STEP.n = null;
+  STEP.path = walk; STEP.mine = winPct(p, g.is_home); STEP.n = null; STEP.id = p.id;
   return stepsHtml(p, g);
 }
 function showWinDetail() {
@@ -3908,29 +4043,31 @@ function showWinDetail() {
   if ($("what-now")) bindWhat(p, g);
   box.querySelectorAll("[data-info]").forEach(function (b) { b.addEventListener("click", function () { openHelp(b.getAttribute("data-info")); }); });
 }
-/* The chosen team's chance after move or step n, in percent: 0 is where
-   every game starts, then the four big moves, then the small steps. */
-function stepChance(n, isHome) {
-  var w = STEP.path, k = w.first.length, c = 100 * (!n ? w.start : n <= k ? w.first[n - 1] : w.steps[n - k - 1].chance);
-  return isHome ? c : 100 - c;
+/* The stops: 0 is where every game starts, then the four big questions, then
+   the corrections. The chance is the chosen team's, in percent. */
+var FIXES = 3; /* corrections with a stop of their own */
+function stepStops(walk, fixes, isHome) {
+  return [walk.start].concat(walk.first, fixes.list.map(function (c) { return c.chance; })).map(function (c) { return isHome ? 100 * c : 100 - 100 * c; });
 }
-function stepLast() { return STEP.path.first.length + STEP.path.steps.length; }
-/* Where n is from left to right, 0 to 1. Each big move takes 17% of the
-   width and the small steps share the rest. */
+function stepChance(n) { return STEP.stops[n]; }
+function stepLast() { return STEP.stops.length - 1; }
+/* Where n is from left to right, 0 to 1. Each big question takes 17% of the
+   width and the corrections share the rest. */
 var MOVE_WIDTH = 0.17;
-function stepAt(n) { var k = STEP.path.first.length; return n <= k ? n * MOVE_WIDTH : k * MOVE_WIDTH + (1 - k * MOVE_WIDTH) * (n - k) / STEP.path.steps.length; }
+function stepAt(n) { var k = STEP.path.first.length; return n <= k ? n * MOVE_WIDTH : k * MOVE_WIDTH + (1 - k * MOVE_WIDTH) * (n - k) / (stepLast() - k); }
 function stepFrom(u) {
-  var k = STEP.path.first.length, n = u <= k * MOVE_WIDTH ? Math.round(u / MOVE_WIDTH) : k + Math.round((u - k * MOVE_WIDTH) / (1 - k * MOVE_WIDTH) * STEP.path.steps.length);
-  return Math.max(0, Math.min(stepLast(), n));
+  for (var n = 0, best = 0; n <= stepLast(); n++) if (Math.abs(stepAt(n) - u) < Math.abs(stepAt(best) - u)) best = n;
+  return best;
 }
-function signedPoints(d) { return Math.abs(d) < 0.05 ? "0.0" : (d > 0 ? "+" : "\u2212") + Math.abs(d).toFixed(1); }
+/* Never "0.0" next to a number that moves. */
+function signedPoints(d) { return Math.abs(d) < 0.005 ? "0.0" : Math.abs(d) < 0.05 ? "<0.1" : (d > 0 ? "+" : "\u2212") + Math.abs(d).toFixed(1); }
 function stepsHtml(p, g) {
-  var words = STEP.words = moveWords(state.predictions.factors.map(function (f) { return f[0]; }), state.steps.games[p.id],
-    shortName(g.is_home ? g.team : g.opponent), shortName(g.is_home ? g.opponent : g.team));
-  STEP.topics = smallTopics(state.steps.games[p.id]);
+  var H = shortName(g.is_home ? g.team : g.opponent), A = shortName(g.is_home ? g.opponent : g.team);
+  STEP.words = moveWords(state.predictions.factors.map(function (f) { return f[0]; }), state.steps.games[p.id], H, A);
+  STEP.fixes = stepCorrections(STEP.path, FIXES); STEP.stops = stepStops(STEP.path, STEP.fixes, g.is_home);
   return '<div class="walk"><div id="steps-plot" tabindex="0" role="slider" aria-label="Steps of the model" aria-valuemin="0" aria-valuemax="' + stepLast() + '" aria-valuenow="0"></div>' +
-    '<div class="walk-tabs" id="walk-tabs">' + words.map(function (w, i) { return '<button type="button" data-move="' + (i + 1) + '">' + w[1] + "</button>"; }).join("") +
-    '<button type="button" data-move="' + (words.length + 1) + '">Small steps</button></div>' +
+    '<div class="walk-tabs" id="walk-tabs">' + STEP.words.map(function (w, i) { return '<button type="button" data-move="' + (i + 1) + '">' + w[1] + "</button>"; }).join("") +
+    '<button type="button" data-move="' + (STEP.words.length + 1) + '">Corrections</button></div>' +
     '<div class="walk-card"><div class="walk-text" id="walk-text" aria-live="polite"></div>' +
     '<div class="walk-tools"><button type="button" class="steps-btn" data-step="-1" aria-label="Back">\u2039</button>' +
     '<button type="button" class="btn" id="walk-play">Play</button>' +
@@ -3947,20 +4084,19 @@ function drawSteps(g) {
   var x = STEP.x = function (n) { return L + (W - L - R) * stepAt(n); };
   var y = STEP.y = function (v) { return T + (H - T - B) * (50 + half - v) / (2 * half); };
   $("walk-tabs").style.cssText = "margin-left:" + L + "px;margin-right:" + R + "px;grid-template-columns:repeat(" + k + "," + 100 * MOVE_WIDTH + "%) minmax(0,1fr)";
-  /* a big move is one jump, drawn as a smooth curve */
+  /* every stop is one jump, drawn as a smooth curve */
   var line = [[x(0), y(all[0])]];
-  for (i = 1; i <= k; i++) for (t = 1; t <= 20; t++) {
+  for (i = 1; i <= last; i++) for (t = 1; t <= 20; t++) {
     var u = t / 20, e = u * u * (3 - 2 * u);
     line.push([x(i - 1) + (x(i) - x(i - 1)) * u, y(all[i - 1] + (all[i] - all[i - 1]) * e)]);
   }
-  for (i = k + 1; i <= last; i++) line.push([x(i), y(all[i])]);
   var pts = line.map(function (q) { return q[0].toFixed(1) + " " + q[1].toFixed(1); }).join("L"), mid = y(50), end = all[last];
   /* on a phone the last number sits over or under the line, off the shaded part */
   var room = end >= 50 ? y(end) > T + 34 : y(end) > H - B - 40;
   var endY = !small ? Math.max(20, Math.min(H - 6, y(end) + 8)) : y(end) + (room ? -15 : 33);
   function name(tri, at) { return '<text class="walk-team" x="' + (L + 10) + '" y="' + at + '">' + esc(small ? tri + " " + (50 + half) + "%" : shortName(tri)) + "</text>"; }
   var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' +
-    esc(possessive(shortName(g.team)) + " chance went from " + Math.round(all[0]) + "% at the start to " + Math.round(all[k]) + "% after the big moves and " + STEP.mine + "% after the small steps") + '">' +
+    esc(possessive(shortName(g.team)) + " chance went from " + Math.round(all[0]) + "% at the start to " + Math.round(all[k]) + "% after the four big questions and " + STEP.mine + "% after the corrections") + '">' +
     '<defs><clipPath id="walk-up"><rect x="0" y="0" width="' + W + '" height="' + mid + '"/></clipPath><clipPath id="walk-down"><rect x="0" y="' + mid + '" width="' + W + '" height="' + (H - mid) + '"/></clipPath></defs>' +
     '<rect class="walk-top" x="' + L + '" y="' + T + '" width="' + (W - L - R) + '" height="' + (mid - T) + '"/><rect class="walk-bottom" x="' + L + '" y="' + mid + '" width="' + (W - L - R) + '" height="' + (H - B - mid) + '"/>';
   for (i = 1; i <= k; i++) s += '<line class="walk-split" x1="' + x(i) + '" x2="' + x(i) + '" y1="' + T + '" y2="' + (H - B) + '"/>';
@@ -3970,88 +4106,102 @@ function drawSteps(g) {
   ["up", "down"].forEach(function (d) {
     s += '<g clip-path="url(#walk-' + d + ')" class="walk-' + d + '"><path class="walk-area" d="M' + x(0) + " " + mid + "L" + pts + "L" + x(last) + " " + mid + 'Z"/><path class="walk-line" d="M' + pts + '"/></g>'; });
   s += '<line class="walk-mid" x1="' + L + '" x2="' + (W - R) + '" y1="' + mid + '" y2="' + mid + '"/>';
-  for (i = 0; i <= k; i++) s += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(all[i]) + '" r="4.5"/>';
+  for (i = 0; i < last; i++) s += '<circle class="walk-dot" cx="' + x(i) + '" cy="' + y(all[i]) + '" r="' + (i <= k ? 4.5 : 3.5) + '"/>';
   s += "</g>" + '<rect id="walk-later" x="' + (W - R) + '" y="' + T + '" width="0" height="' + (H - T - B) + '"/>' +
     '<circle class="walk-end ' + (end < 50 ? "theirs" : "mine") + '" cx="' + x(last) + '" cy="' + y(end) + '" r="6.5"/>' +
     '<text class="walk-final" x="' + (small ? W - R - 2 : W - R + 12) + '" y="' + endY + '"' + (small ? ' text-anchor="end"' : "") + ">" + STEP.mine + "%</text>" +
     '<g id="steps-mark" style="display:none"><line y1="' + T + '" y2="' + (H - B) + '"/><circle r="8"/></g></svg>';
   plot.innerHTML = s;
 }
-/* The one explanation under the picture. */
+/* The one explanation under the picture. n is a stop, or null for the whole
+   game in short. */
 function walkText(n, g) {
-  var k = STEP.path.first.length, last = stepLast(), now = stepChance(n, g.is_home), title, body, d = n ? now - stepChance(n - 1, g.is_home) : null;
-  if (!n) { title = "Two equal teams"; body = "<p>Every game starts here. The home team wins " + Math.round(100 * STEP.path.start) + "% of these games, so " + esc(shortName(g.team)) + (g.is_home ? " starts" : ", away, starts") + " at " + Math.round(now) + "%.</p>"; }
-  else if (n <= k) { title = STEP.words[n - 1][0]; body = "<p>" + esc(STEP.words[n - 1][2]) + "</p>"; }
-  else if (n === last || STEP.playing) {
-    title = last - k + " small steps"; d = stepChance(last, g.is_home) - stepChance(k, g.is_home);
-    body = "<p>Each asks one or two questions and corrects the chance a little. In this game they were mostly about " + STEP.topics.join(" and ") + ".</p>";
-    if (n < last) d = null;
-  } else {
-    title = "Small step " + (n - k);
-    body = askedWords(STEP.path.steps[n - k - 1].asked, shortName(g.is_home ? g.team : g.opponent), shortName(g.is_home ? g.opponent : g.team)).map(function (w) {
-      return '<p class="walk-ask"><b>' + (w.yes == null ? "?" : w.yes ? "Yes" : "No") + "</b><span>" + esc(w.q) + (w.fact ? "<small>" + esc(w.fact) + "</small>" : "") + "</span></p>"; }).join("");
+  var k = STEP.path.first.length, last = stepLast(), T = shortName(g.team), O = shortName(g.opponent), H = g.is_home ? T : O, A = g.is_home ? O : T;
+  var over, title, body, d = n ? stepChance(n) - stepChance(n - 1) : null;
+  if (n == null) {
+    var story = winStory({ start: stepChance(0), moves: STEP.words.map(function (w, i) { return stepChance(i + 1) - stepChance(i); }), facts: STEP.words.map(function (w) { return w[2]; }),
+      fix: stepChance(last) - stepChance(k), about: STEP.fixes.all[0].name, end: STEP.mine }, T, O, H);
+    return '<div class="walk-head"><h4>In short</h4></div><p class="walk-story">' + esc(story.join(" ")) + "</p>";
   }
-  return '<div class="walk-head"><h4>' + esc(title) + '</h4><span class="walk-now">' + (d == null ? "" : "<em>" + signedPoints(d) + "</em>") + "<b>" + now.toFixed(1) + "%</b></span></div>" + body;
+  if (!n) {
+    over = "The start"; title = "Two equal teams";
+    body = "<p>Every game starts here. Between two equal teams the home team wins " + Math.round(100 * STEP.path.start) + "% of the time, so " + esc(T) + (g.is_home ? " starts" : ", away, starts") + " at " + Math.round(stepChance(0)) + "%.</p>";
+  } else if (n <= k) {
+    over = "Big question " + n + " of " + k; title = STEP.words[n - 1][0];
+    body = "<p>" + esc(STEP.words[n - 1][2] + (n === 1 && Math.abs(d) >= 0.005 ? " Elo is a score for how strong a team is, from its past results." : "") + " " + moveWord(stepChance(n - 1), stepChance(n), T)) + "</p>";
+  } else {
+    var c = STEP.fixes.list[n - k - 1];
+    if (c.rest) {
+      over = "The other corrections"; title = c.rest === 1 ? "One smaller one" : c.rest + " smaller ones, added up";
+      body = "<p>" + (c.rest === 1 ? "It counts" : "Each of them counts") + " less than the ones before. " + esc(moveWord(stepChance(n - 1), stepChance(n), T)) + "</p>" +
+        '<p class="walk-more"><button type="button" class="link-btn" data-help="All corrections">See all corrections</button></p>';
+    } else {
+      over = "Correction " + (n - k) + " of " + Math.min(FIXES, STEP.fixes.all.length) + ", biggest first"; title = capital(c.name);
+      body = '<div class="walk-two"><div>' + askedWords(c.asked, H, A).map(function (w) {
+          return '<p class="walk-ask"><b>' + (w.yes == null ? "?" : w.yes ? "Yes" : "No") + "</b><span>" + esc(w.q) + (w.fact ? "<small>" + esc(w.fact) + "</small>" : "") + "</span></p>"; }).join("") +
+        '</div><div><p class="walk-why"><b>What it does</b> ' + esc("In past games with answers like these, the home team" + (H === T ? "" : ", here " + H + ",") + " won " + (Math.abs(d) < 2 ? "a bit " : "") + (c.push > 0 ? "more" : "less") + " often than the model had said so far. " + moveWord(stepChance(n - 1), stepChance(n), T)) + "</p>" +
+        '<p class="walk-more">' + (c.times === 1 ? "One" : c.times) + " of the " + STEP.path.steps.length + " small steps " + (c.times === 1 ? "starts" : "start") + " with this." + (c.times > 1 ? ' <button type="button" class="link-btn" data-help="Why it repeats">Why does it ask again?</button>' : "") + "</p></div></div>";
+    }
+  }
+  return '<p class="walk-over">' + esc(over) + '</p><div class="walk-head"><h4>' + esc(title) + '</h4><span class="walk-now">' + (d == null ? "" : "<em>" + signedPoints(d) + "</em>") + "<b>" + stepChance(n).toFixed(1) + "%</b></span></div>" + body;
 }
 function setStep(n, g) {
   var k = STEP.path.first.length, last = stepLast(), plot = $("steps-plot"), mark = $("steps-mark"), later = $("walk-later");
-  STEP.n = n = Math.max(0, Math.min(last, Math.round(n)));
-  var now = stepChance(n, g.is_home), at = STEP.x(n), right = STEP.x(last);
-  mark.style.display = ""; mark.setAttribute("class", now < 50 ? "theirs" : "mine");
-  mark.firstChild.setAttribute("x1", at); mark.firstChild.setAttribute("x2", at);
-  mark.lastChild.setAttribute("cx", at); mark.lastChild.setAttribute("cy", STEP.y(now));
-  later.setAttribute("x", at); later.setAttribute("width", Math.max(0, right - at));
-  plot.setAttribute("aria-valuenow", n);
-  plot.setAttribute("aria-valuetext", (n > k ? "Small step " + (n - k) : n ? STEP.words[n - 1][0] : "Start") + ", " + shortName(g.team) + " " + now.toFixed(1) + "%");
-  document.querySelectorAll("[data-move]").forEach(function (b) { b.classList.toggle("is-on", +b.dataset.move === Math.min(n, k + 1)); });
+  STEP.n = n = n == null || n < 0 ? null : Math.min(last, Math.round(n));
+  mark.style.display = n == null ? "none" : "";
+  if (n == null) later.setAttribute("width", 0);
+  else {
+    var now = stepChance(n), at = STEP.x(n);
+    mark.setAttribute("class", now < 50 ? "theirs" : "mine");
+    mark.firstChild.setAttribute("x1", at); mark.firstChild.setAttribute("x2", at);
+    mark.lastChild.setAttribute("cx", at); mark.lastChild.setAttribute("cy", STEP.y(now));
+    later.setAttribute("x", at); later.setAttribute("width", Math.max(0, STEP.x(last) - at));
+    plot.setAttribute("aria-valuenow", n);
+    plot.setAttribute("aria-valuetext", (n > k ? "Correction " + (n - k) : n ? STEP.words[n - 1][0] : "Start") + ", " + shortName(g.team) + " " + now.toFixed(1) + "%");
+  }
+  document.querySelectorAll("[data-move]").forEach(function (b) { b.classList.toggle("is-on", n != null && +b.dataset.move === Math.min(n, k + 1)); });
+  document.querySelector('[data-step="-1"]').disabled = n == null; document.querySelector('[data-step="1"]').disabled = n === last;
   $("walk-text").innerHTML = walkText(n, g);
 }
 function stopWalk() {
   clearTimeout(STEP.playing); STEP.playing = null;
   if ($("walk-play")) $("walk-play").textContent = "Play";
 }
-/* Play: a pause on each big move, then the small steps in about four seconds. */
+/* Play: from stop to stop, with time to read. */
 function playWalk(g) {
   var k = STEP.path.first.length, last = stepLast(), plot = $("steps-plot");
   STEP.n = STEP.n == null || STEP.n >= last ? -1 : STEP.n;
   $("walk-play").textContent = "Pause";
   (function next() {
     if (!plot.isConnected) { STEP.playing = null; return; }
-    var n = STEP.n < k ? STEP.n + 1 : Math.min(last, STEP.n + 3);
-    STEP.playing = setTimeout(next, n <= k ? 2000 : 50);
+    var n = STEP.n + 1;
+    STEP.playing = setTimeout(next, n <= k ? 3000 : 5000);
     if (n === last) stopWalk();
     setStep(n, g);
   })();
 }
 function bindSteps(g) {
-  var plot = $("steps-plot"), down = false, box = document.querySelector(".walk");
+  var plot = $("steps-plot"), text = $("walk-text"), down = false, box = document.querySelector(".walk");
   stopWalk(); drawSteps(g);
   plot.querySelector(".path-draw").classList.add("walk-in");
-  $("walk-text").innerHTML = walkText(0, g);
+  setStep(null, g);
+  function go(n) { stopWalk(); setStep(n, g); }
   function at(e) {
     var r = plot.getBoundingClientRect(), a = STEP.x(0), b = STEP.x(stepLast());
-    stopWalk(); setStep(stepFrom((e.clientX - r.left - a) / (b - a)), g);
+    go(stepFrom((e.clientX - r.left - a) / (b - a)));
   }
   plot.addEventListener("pointerdown", function (e) { down = true; plot.setPointerCapture(e.pointerId); at(e); });
   plot.addEventListener("pointermove", function (e) { if (down) at(e); });
   ["pointerup", "pointercancel"].forEach(function (k) { plot.addEventListener(k, function () { down = false; }); });
+  function by(d) { go(STEP.n == null ? (d > 0 ? 0 : null) : STEP.n + d); }
   plot.addEventListener("keydown", function (e) {
-    var by = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
-    if (!by) return;
-    e.preventDefault(); stopWalk(); setStep((STEP.n || 0) + by, g);
+    var d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key];
+    if (d) { e.preventDefault(); by(d); }
   });
-  $("walk-play").addEventListener("click", function () { if (STEP.playing) { stopWalk(); setStep(STEP.n, g); } else playWalk(g); });
-  box.querySelectorAll("[data-move]").forEach(function (b) {
-    b.addEventListener("click", function () { var i = +b.dataset.move; stopWalk(); setStep(i > STEP.path.first.length ? stepLast() : i, g); }); });
-  /* one step at a time; hold the button to keep going */
-  box.querySelectorAll("[data-step]").forEach(function (b) {
-    var wait = 0, go = 0, by = +b.dataset.step;
-    function one() { stopWalk(); setStep((STEP.n || 0) + by, g); }
-    function stop() { clearTimeout(wait); clearInterval(go); }
-    b.addEventListener("click", function (e) { if (!e.detail) one(); }); /* the keyboard */
-    b.addEventListener("pointerdown", function () { one(); stop(); wait = setTimeout(function () { go = setInterval(one, 90); }, 420); });
-    ["pointerup", "pointerleave", "pointercancel"].forEach(function (k) { b.addEventListener(k, stop); });
-  });
+  text.addEventListener("click", function (e) { var b = e.target.closest("[data-help]"); if (b) { stopWalk(); openHelp(b.dataset.help); } });
+  $("walk-play").addEventListener("click", function () { if (STEP.playing) stopWalk(); else playWalk(g); });
+  box.querySelectorAll("[data-move]").forEach(function (b) { b.addEventListener("click", function () { go(+b.dataset.move); }); });
+  box.querySelectorAll("[data-step]").forEach(function (b) { b.addEventListener("click", function () { by(+b.dataset.step); }); });
 }
 window.addEventListener("resize", function () {
   var plot = $("steps-plot"), g = plot && selectedGame();
@@ -4136,7 +4286,7 @@ function loadModelCard() {
     h += '<section class="card"><h3>The model, in plain terms</h3>' +
       '<p><strong>Type:</strong> two parts. A logistic regression makes a first estimate from four things: ' +
       'team strength, the players available, scoring margins and back-to-backs. Then XGBoost, a gradient-boosted decision-tree model, ' +
-      'corrects it a little in 250 small steps. Both learn from past games what tended to go with a home win.</p>' +
+      'corrects it a little in 250 small steps, so that no single question decides too much. Both learn from past games what tended to go with a home win.</p>' +
       '<p><strong>Players:</strong> each one has a value, from his box scores this season and last and from how his team did when he played in the last two years. ' +
       'The model adds up the values of the players available, by their usual minutes.</p>' +
       '<p><strong>Predicts:</strong> the home team\'s chance of winning, shown as win chance for both ' +

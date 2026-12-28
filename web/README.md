@@ -32,9 +32,13 @@ embedded in `fonts.css`, so the page makes no font requests to anyone else.
   adding to 100, and SHAP arrows in plain words, highest first, showing what
   pushed the model each way. The five longest show, a button brings in the
   other seven, and selecting an arrow gives the name and number in the model.
-  A switch swaps the arrows for Step by step: the chance after each of the
-  model's 250 steps as a line of dots. Drag along it to read the questions
-  behind a dot and this game's answers.
+  The arrows are the first of three tabs, Biggest factors. Step by step is
+  the route of the model to its win chance: a line that starts from two equal
+  teams, makes four big moves (strength, players, margin, back-to-back) and
+  then 250 small steps. Play walks through it, dragging along the line shows
+  any step. What if changes the minutes of the players, or sits them out, and
+  gives the new win chance with a likely range. Each player has a score there
+  from 40 to 99, drawn as a ring.
   On nights when only one team is tired, one line says what that is worth
   between two teams like these. Under 700 px the win chance and who is out
   come before the comparison. The tip-off is shown in the arena's time and
@@ -181,18 +185,36 @@ its track record. It is shown only for each team's next game and for
 games already played, because form, strength and injuries change after
 every game. It uses the players listed Out, and the card says which report
 that was; once a game starts its prediction is frozen.
+The model has two parts: a first estimate from four things (team strength,
+the players available, scoring margins, back-to-backs), then 250 small trees
+that correct it.
 **Step by step** walks one game through the model in the browser
 (`walkSteps`). `steps-<season>.json` from the same repo holds the 250 trees
-and each game's 45 inputs. It is loaded only when someone opens the switch,
-and `?win=steps` in the address opens it. `stepWords` turns a limit in the
-model into a question. If the steps do not end at the win chance on the card,
-they are not shown.
+and for each game its 46 inputs, the four big moves and what the small steps
+were about. It is loaded only when someone opens the tab, and `?win=steps` in
+the address opens it. `moveWords` has the words of the big moves, `stepWords`
+turns a limit in a tree into a question. If the steps do not end at the win
+chance on the card, they are not shown.
+**What if** works the win chance out again in the browser (`whatIfChance`), so
+nothing is sent anywhere. `players-<season>.json` has the players of each
+team's next game: score, likely range, usual minutes and value. When a player
+plays less, the others share his minutes, and a team with too few players
+fills up with bench players (`lineupStrength`, the same sum as in `players.py`
+in the model repo). His lost minutes also go into the 250 trees
+(`whatIfValues`). The likely range is the same sum with 40 other samples of
+past games, from the 10th to the 90th percentile. With nothing changed it is
+always the win chance on the card. `?win=whatif` opens it. It is there only
+before a game starts.
 Difficulty stays on every game, because it covers them all; win chance
 replaces it only on the Team screen's dark next-game card. One naming
 trap: the model's Elo carries over from last season, while the Elo in
 the Game comparison restarts at 1500 every season, so the arrows say
 "Home Elo (model)" / "Away Elo (model)" and the numbers differ,
 typically by about 80 points. Both are right.
+
+**Info windows.** The i buttons open `openHelp(term)`. `HELP` has one function
+for each term, which returns the text and the pictures. They use the game or
+player on the screen when there is one.
 
 **Player load.** For each player-game, minutes are multiplied by a rest
 factor based on the player's own rest days before the game, not the
@@ -210,7 +232,7 @@ player who is out shows no minutes. It is exposure, not risk.
 Schedule, player game logs and injury reports come from
 [airball_api](https://airball-api.onrender.com). Win chance comes from
 the model repo's published files (`win-chance-<season>.json`,
-`steps-<season>.json` and `model-card.json`), updated seven times a day in season; if that file
+`steps-<season>.json`, `players-<season>.json` and `model-card.json`), updated seven times a day in season; if that file
 fails to load, the rest of the page still works.
 
 The app opens from files saved next to it in `web/data/`, not from the
@@ -247,7 +269,8 @@ rolling average, player load, the injury reports (who is out, for how
 long, a list that has not been sent yet, a newer version), the Cup final staying in rest and density but out of the totals,
 the Next stretch sums, pinch points, earliest sleep, next road trip and
 game picker groups, win chance showing for the next game only and the
-model-Elo arrow labels, the steps and their questions, the verdict sentences on
+model-Elo arrow labels, the steps and their questions, What if and its
+minutes, the verdict sentences on
 each screen, the Weights examples, old-link handling, and Denver's
 2026-27 figures against a frozen copy of the schedule from 24 December
 2026 (`tests/fixture-2026-12-24.json`). Those figures use the Classic

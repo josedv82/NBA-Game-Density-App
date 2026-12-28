@@ -8,7 +8,9 @@ const factors = [["Home rest (days)", "", 0], ["Scoring margin difference", "", 
 const file = { models: [{ start: 0, trees: [
   [0, 1, 1, [1, -2.5, 0, -0.3, -0.1], [1, 4, 0, 0.1, 0.4]],
   [1, 0, 0, -0.2, 0.2]] }],
-  games: { played: [0, [2, 5.5]], opener: [0, [null, null]] } };
+  /* which model, inputs, start of the small steps, four big moves, topics */
+  games: { played: [0, [2, 5.5], 0.5, [0.2, 0.4, 0, -0.1], [0, 0.6, 0, 0, 0, 0, 0]],
+    opener: [0, [null, null], 0, [0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0]], old: [0, [2, 5.5]] } };
 
 test("steps: every step adds its answer to the chance", () => {
   const w = a.walkSteps(file, factors, "played");
@@ -16,8 +18,26 @@ test("steps: every step adds its answer to the chance", () => {
   assert.equal(w.steps.length, 2);
   assert.equal(w.steps[0].asked.length, 2);
   assert.equal(w.steps[1].asked.length, 1);
-  assert.ok(Math.abs(w.steps[0].chance - 1 / (1 + Math.exp(-0.4))) < 1e-12);
-  assert.ok(Math.abs(w.steps[1].chance - 1 / (1 + Math.exp(-0.6))) < 1e-12);
+  assert.ok(Math.abs(w.steps[0].chance - 1 / (1 + Math.exp(-0.9))) < 1e-12);
+  assert.ok(Math.abs(w.steps[1].chance - 1 / (1 + Math.exp(-1.1))) < 1e-12);
+});
+test("steps: the big moves come first and end where the small steps begin", () => {
+  const w = a.walkSteps(file, factors, "played");
+  assert.equal(w.first.length, 4);
+  assert.ok(Math.abs(w.first[1] - 1 / (1 + Math.exp(-0.6))) < 1e-12);
+  assert.ok(Math.abs(w.first[3] - 1 / (1 + Math.exp(-0.5))) < 1e-12);
+  /* a file from before the big moves: the card then says there are no steps */
+  assert.equal(a.walkSteps(file, factors, "old").first.length, 0);
+});
+test("steps: the big moves in words", () => {
+  const names = ["Players available, difference (points)", "Scoring margin difference", "Home back-to-back", "Away back-to-back", "Home Elo (model)", "Away Elo (model)"];
+  const say = (values) => a.moveWords(names, [0, values], "Denver", "Utah").map((w) => w[2]);
+  assert.deepEqual(say([-1.24, 3, 0, 1, 1550, 1500]), ["Denver is stronger, by 50 Elo.",
+    "Utah has the better players available, by 1.2 points a game.", "Denver has the better scoring margin, by 3.0 points a game.", "Only Utah."]);
+  assert.deepEqual(say([null, null, 1, 1, 1500, 1500]), ["Both teams are the same here.", "Not known yet.", "Not known yet.", "Both teams did."]);
+});
+test("steps: the two topics that moved the small steps most", () => {
+  assert.deepEqual(a.smallTopics([0, [], 0, [], [0.1, -0.5, 0, 0.2, 0, 0, 0]]), ["rest", "recent games"]);
 });
 test("steps: a number that is not known goes to the side the model uses", () => {
   const w = a.walkSteps(file, factors, "opener");

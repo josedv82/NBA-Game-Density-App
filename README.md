@@ -5,7 +5,7 @@ This is a demo app to show how the data from airball R package and airball-API c
 **[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
 works on a phone too.
 
-<p><img src="images/team.png" width="880" alt="Team screen for Denver: the next game and the next seven games, coloured by how dense the schedule is" /></p>
+<p><img src="images/team.PNG" width="880" alt="Team screen for Denver: the next game and the next seven games, coloured by how dense the schedule is" /></p>
 
 The big number is density: how tight the schedule is that night, from 0 to 100.
 Red is harder, blue is easier.
@@ -18,7 +18,7 @@ The whole season, one bar per game.
 
 Or the next two weeks, day by day, with the hard spots and the route.
 
-<p><img src="images/next-stretch.png" width="880" alt="Denver's next 14 days, the pinch points and a map of the route" /></p>
+<p><img src="images/next-stretch.PNG" width="880" alt="Denver's next 14 days, the pinch points and a map of the route" /></p>
 
 ## Game
 
@@ -28,11 +28,11 @@ Who has the tougher night?
 
 Who is likely to win, and what are the biggest factors?
 
-<p><img src="images/win-chance.png" width="720" alt="Win chance: Denver 57 percent, with arrows for what helps each team" /></p>
+<p><img src="images/win-chance.PNG" width="720" alt="Win chance: Denver 57 percent, with arrows for what helps each team" /></p>
 
 What if a player plays less, or not at all?
 
-<p><img src="images/what-if.png" width="720" alt="What if: without Nikola Jokić Denver go from 57 to 36 percent, likely 18 to 23 points less" /></p>
+<p><img src="images/what-if.PNG" width="720" alt="What if: without Nikola Jokić Denver go from 57 to 36 percent, likely 18 to 23 points less" /></p>
 
 ## Players
 
@@ -56,7 +56,7 @@ The players with the most minutes in the last seven days.
 
 ## On a phone
 
-<p><img src="images/phone.png" width="880" alt="Four phone screens: team, game, next stretch and player loads" /></p>
+<p><img src="images/phone.PNG" width="880" alt="Four phone screens: team, game, next stretch and player loads" /></p>
 
 ## Run it
 

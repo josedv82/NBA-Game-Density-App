@@ -32,7 +32,7 @@ Who is likely to win, and what are the biggest factors?
 
 How did the model get there? Step by step, in plain words.
 
-<p><img src="images/step-by-step.png" width="720" alt="Step by step: a line from two equal teams to Denver's 57 percent, with a short explanation of the game under it" /></p>
+<p><img src="images/step-by-step.PNG" width="720" alt="Step by step: a line from two equal teams to Denver's 57 percent, with a short explanation of the game under it" /></p>
 
 What if a player plays less, or not at all?
 

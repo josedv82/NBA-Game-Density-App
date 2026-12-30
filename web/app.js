@@ -3135,6 +3135,7 @@ function openAbout() {
     '<li><a href="https://github.com/josedv82/NBA-Game-Density-App" target="_blank" rel="noopener">NBA Schedule Density</a> — this app.</li>' +
     '<li><a href="https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier" target="_blank" rel="noopener">NBA Schedule XGBoost Classifier</a> — the win-chance model behind the Game card and League, Model.</li>' +
     '<li><a href="https://josedv82.github.io/nba_schedule_meta_display/" target="_blank" rel="noopener">Schedule Density for Meta Ray-Ban Display</a> — the glasses version (<a href="https://github.com/josedv82/nba_schedule_meta_display" target="_blank" rel="noopener">code</a>).</li>' +
+    '<li><a href="https://airball-mcp.vercel.app/" target="_blank" rel="noopener">airball-mcp</a> — ask Claude or another AI questions about the NBA schedule and get answers from the same numbers as this app (<a href="https://github.com/josedv82/airball-mcp" target="_blank" rel="noopener">code</a>).</li>' +
     "</ul>" +
     '<p><a href="https://x.com/the_hidden_game" target="_blank" rel="noopener">Jose Fernandez on X</a></p>',
     "About");

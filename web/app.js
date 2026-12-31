@@ -903,29 +903,19 @@ function pinchEsc(s) { return String(s == null ? "" : s)
    against the threshold that makes it a pinch point. */
 function pinchRowHtml(x, r) {
   var opp = r.opponent, v = x.value;
-  /* Binary reasons get no bar: a bar that always ends in the same place
-     says nothing. Only graded reasons show value against threshold. */
   var rows = {
-    less_rest: ["Less rest than " + opp, v + " fewer rest days", v, 2, "pinch at 2"],
-    b2b: ["Back-to-back", "Second night in a row", null],
-    three_in_four: ["Third game in four days", "3 games in 4 days", null],
-    four_in_six: ["Fourth game in six days", "4 games in 6 days", null],
-    altitude: ["Altitude", Math.round(v).toLocaleString("en-GB") + " m", v, 1500, "pinch at 1,500 m"],
-    east: ["Time zones east", v + " zones east", v, 2, "pinch at 2"],
-    long_trip: ["Long trip in", Math.round(v).toLocaleString("en-GB") + " km", v, 2500, "pinch at 2,500 km"],
-    late_sleep: ["Late earliest sleep", "About " + v, null]
+    less_rest: ["Less rest than " + opp, v + " fewer rest days (pinch at 2)"],
+    b2b: ["Back-to-back", "Second night in a row"],
+    three_in_four: ["Third game in four days", "3 games in 4 days"],
+    four_in_six: ["Fourth game in six days", "4 games in 6 days"],
+    altitude: ["Altitude", Math.round(v).toLocaleString("en-GB") + " m (pinch at 1,500 m)"],
+    east: ["Time zones east", v + " zones east (pinch at 2)"],
+    long_trip: ["Long trip in", Math.round(v).toLocaleString("en-GB") + " km (pinch at 2,500 km)"],
+    late_sleep: ["Late earliest sleep", "About " + v]
   };
   var d = rows[x.type]; if (!d) return "";
-  var head = '<div class="pinch-row-head"><strong>' + pinchEsc(d[0]) +
-    '</strong><span>' + pinchEsc(d[1]) + "</span></div>";
-  if (d[2] == null) return '<div class="pinch-row">' + head + "</div>";
-  var pct = Math.min(100, Math.round(100 * d[2] / (d[3] * 1.6)));
-  var mark = Math.round(100 / 1.6);
-  return '<div class="pinch-row">' + head +
-    '<div class="pinch-bar" role="img" aria-label="' +
-    pinchEsc(d[0] + ": " + d[1] + ", " + d[4]) +
-    '"><i style="width:' + pct + '%"></i><em style="left:' + mark + '%"></em></div>' +
-    '<div class="pinch-threshold" style="left:' + mark + '%">' + pinchEsc(d[4]) + "</div></div>";
+  return '<div class="pinch-row"><div class="pinch-row-head"><strong>' + pinchEsc(d[0]) +
+    '</strong><span>' + pinchEsc(d[1]) + "</span></div></div>";
 }
 function pinchModalHtml(p, header) {
   var r = p.row, n = p.why.length;

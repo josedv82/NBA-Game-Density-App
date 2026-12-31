@@ -903,31 +903,36 @@ function pinchEsc(s) { return String(s == null ? "" : s)
    against the threshold that makes it a pinch point. */
 function pinchRowHtml(x, r) {
   var opp = r.opponent, v = x.value;
+  /* Binary reasons get no bar: a bar that always ends in the same place
+     says nothing. Only graded reasons show value against threshold. */
   var rows = {
-    less_rest: ["Less rest than " + opp, v + " fewer rest days", v, 2, "Pinch at 2 or more"],
-    b2b: ["Back-to-back", "Played yesterday too", 1, 1, "Second night"],
-    three_in_four: ["Third game in four days", "3 games in 4 days", 3, 3, "Pinch at 3 in 4"],
-    four_in_six: ["Fourth game in six days", "4 games in 6 days", 4, 4, "Pinch at 4 in 6"],
-    altitude: ["Altitude", Math.round(v).toLocaleString("en-GB") + " m", v, 1500, "Pinch at 1,500 m"],
-    east: ["Time zones east", v + " zones east", v, 2, "Pinch at 2 or more"],
-    long_trip: ["Long trip in", Math.round(v).toLocaleString("en-GB") + " km", v, 2500, "Pinch at 2,500 km"],
-    late_sleep: ["Late earliest sleep", "About " + v, 1, 1, "Pinch between 02:00 and 05:59"]
+    less_rest: ["Less rest than " + opp, v + " fewer rest days", v, 2, "pinch at 2"],
+    b2b: ["Back-to-back", "Second night in a row", null],
+    three_in_four: ["Third game in four days", "3 games in 4 days", null],
+    four_in_six: ["Fourth game in six days", "4 games in 6 days", null],
+    altitude: ["Altitude", Math.round(v).toLocaleString("en-GB") + " m", v, 1500, "pinch at 1,500 m"],
+    east: ["Time zones east", v + " zones east", v, 2, "pinch at 2"],
+    long_trip: ["Long trip in", Math.round(v).toLocaleString("en-GB") + " km", v, 2500, "pinch at 2,500 km"],
+    late_sleep: ["Late earliest sleep", "About " + v, null]
   };
   var d = rows[x.type]; if (!d) return "";
+  var head = '<div class="pinch-row-head"><strong>' + pinchEsc(d[0]) +
+    '</strong><span>' + pinchEsc(d[1]) + "</span></div>";
+  if (d[2] == null) return '<div class="pinch-row">' + head + "</div>";
   var pct = Math.min(100, Math.round(100 * d[2] / (d[3] * 1.6)));
   var mark = Math.round(100 / 1.6);
-  return '<div class="pinch-row"><div class="pinch-row-head"><strong>' + pinchEsc(d[0]) +
-    '</strong><span>' + pinchEsc(d[1]) + '</span></div>' +
-    '<div class="pinch-bar" role="img" aria-label="' + pinchEsc(d[0] + ": " + d[1] + ". " + d[4]) +
+  return '<div class="pinch-row">' + head +
+    '<div class="pinch-bar" role="img" aria-label="' +
+    pinchEsc(d[0] + ": " + d[1] + ", " + d[4]) +
     '"><i style="width:' + pct + '%"></i><em style="left:' + mark + '%"></em></div>' +
-    '<small>' + pinchEsc(d[4]) + "</small></div>";
+    '<div class="pinch-threshold" style="left:' + mark + '%">' + pinchEsc(d[4]) + "</div></div>";
 }
 function pinchModalHtml(p, header) {
   var r = p.row, n = p.why.length;
   return '<h2 class="modal-title">' + n + (n === 1 ? " pinch point" : " pinch points") +
     "</h2><p class=\"muted\">" + pinchEsc(header || (r.game_date_local + ", " +
     (r.is_home ? "vs " : "at ") + r.opponent)) +
-    ". Each bar shows this game against the line that makes it a pinch point.</p>" +
+    ".</p>" +
     p.why.map(function (x) { return pinchRowHtml(x, r); }).join("");
 }
 /* The next run of two or more games away from base, today onwards. */

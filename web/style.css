@@ -705,14 +705,14 @@ table.data.schedule-table th:nth-child(2){width:118px}
   line-height:1;flex:none;cursor:pointer;vertical-align:middle;margin-left:6px}
 .pinch-badge:focus-visible{outline:2px solid var(--text);outline-offset:2px}
 .pinch-badge-key{margin:0 6px 0 0;cursor:default}
-.pinch-row{padding:12px 0;border-bottom:1px solid var(--line)}
+.pinch-row{position:relative;padding:12px 0;border-bottom:1px solid var(--line)}
 .pinch-row:last-child{border-bottom:0}
 .pinch-row-head{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
 .pinch-row-head span{color:var(--quiet);text-align:right}
 .pinch-bar{position:relative;height:10px;border-radius:999px;background:var(--line);margin:8px 0 6px}
 .pinch-bar i{position:absolute;left:0;top:0;height:100%;border-radius:999px;background:var(--red)}
 .pinch-bar em{position:absolute;top:-3px;width:2px;height:16px;background:var(--text)}
-.pinch-row small{color:var(--quiet)}
+.pinch-threshold{position:relative;transform:translateX(-50%);display:inline-block;color:var(--quiet);font-size:12px;margin-top:2px}
 .stretch-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
 .stretch-two>.card{height:100%;margin-bottom:0}
 .stretch-two{margin-bottom:20px}

@@ -117,3 +117,13 @@ test("game list: next, then coming up in order, then played newest first", () =>
   assert.equal(g.played[29].game_date_local, "2026-10-21");
   assert.equal(a.gameGroups(LAL, null).played.length, 82); // a finished season
 });
+
+test("pinch modal: count, rows and thresholds", () => {
+  const p = a.pinchPoints(LAL, "2027-01-03", 1)[0];
+  const html = a.pinchModalHtml(p);
+  assert.match(html, /3 pinch points/);
+  assert.match(html, /Back-to-back/);
+  assert.match(html, /Third game in four days/);
+  assert.match(html, /Fourth game in six days/);
+  assert.equal((html.match(/pinch-row"/g) || []).length, 3);
+});

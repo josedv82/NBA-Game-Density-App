@@ -1,6 +1,6 @@
-# NBA Schedule Density
+<h1><a href="https://josedv82.github.io/NBA-Game-Density-App/web/"><img src="images/intro.gif" width="100%" alt="NBA Schedule Density: rest, travel, injuries and win chance for all 30 teams" /></a></h1>
 
-This is a demo app to showcase how the data from [airball R package](https://github.com/josedv82/airball) and [airball-API](https://github.com/josedv82/airball_api) can be used for schedule analysis. Predictions and win chance shown throughout the app come from the predictive model work I've explained [here](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier). The app showcases various types of schedule, load, travel and injurt analysis and dashboards at a team and player level. Please visit the links mentioned above for anything related to the data used in this project and its extraction.
+This is a demo app to showcase how the data from [airball R package](https://github.com/josedv82/airball) and [airball-API](https://github.com/josedv82/airball_api) can be used for schedule analysis. Predictions and win chance shown throughout the app come from the predictive model work I've explained [here](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier). The app showcases various types of schedule, load, travel and injury analysis and dashboards at a team and player level. Please visit the links mentioned above for anything related to the data used in this project and its extraction.
 
 **[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
 works on a phone too.

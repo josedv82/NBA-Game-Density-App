@@ -1,11 +1,11 @@
-# NBA Schedule Density
+<h1><img src="images/banner.png" width="100%" alt="NBA Schedule Density: rest, travel, injuries and win chance for all 30 teams" /></h1>
 
-This is a demo app to showcase how the data from [airball R package](https://github.com/josedv82/airball) and [airball-API](https://github.com/josedv82/airball_api) can be used for schedule analysis. Predictions and win chance shown throughout the app come from the predictive model work I've explained [here](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier). The app showcases various types of schedule, load, travel and injurt analysis and dashboards at a team and player level. Please visit the links mentioned above for anything related to the data used in this project and its extraction.
+This is a demo app to showcase how the data from [airball R package](https://github.com/josedv82/airball) and [airball-API](https://github.com/josedv82/airball_api) can be used for schedule analysis. Predictions and win chance shown throughout the app come from the predictive model work I've explained [here](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier). The app showcases various types of schedule, load, travel and injury analysis and dashboards at a team and player level. Please visit the links mentioned above for anything related to the data used in this project and its extraction.
 
 **[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
 works on a phone too.
 
-<p><img src="images/team.PNG" width="880" alt="Team screen for Denver: the next game and the next seven games, coloured by how dense the schedule is" /></p>
+<p><a href="https://josedv82.github.io/NBA-Game-Density-App/web/"><img src="images/demo.gif" width="100%" alt="A tour of the app: Denver's next games, the next two weeks and the route, the game against New York, the win chance dropping from 56 to 35 percent without Nikola Jokić, and all 30 teams ranked" /></a></p>
 
 The big number is density: how tight the schedule is that night, from 0 to 100.
 Red is harder, blue is easier.

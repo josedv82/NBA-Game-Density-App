@@ -2,70 +2,75 @@
 
 This is a demo app to showcase how the data from [airball R package](https://github.com/josedv82/airball) and [airball-API](https://github.com/josedv82/airball_api) can be used for schedule analysis. Predictions and win chance shown throughout the app come from the predictive model work I've explained [here](https://github.com/josedv82/NBA_Schedule_XGBoost_Classifier). The app showcases various types of schedule, load, travel and injury analysis and dashboards at a team and player level. Please visit the links mentioned above for anything related to the data used in this project and its extraction.
 
-**[Open the app](https://josedv82.github.io/NBA-Game-Density-App/web/)**. It
-works on a phone too.
+<p align="center">
+<b><a href="https://josedv82.github.io/NBA-Game-Density-App/web/">Open the app</a></b> &nbsp;·&nbsp;
+<a href="web/README.md">How each number is worked out</a> &nbsp;·&nbsp;
+<a href="#run-it">Run it</a> &nbsp;·&nbsp;
+<a href="#where-the-data-comes-from">Where the data comes from</a>
+</p>
 
-<p><img src="images/team.PNG" width="880" alt="Team screen for Denver: the next game and the next seven games, coloured by how dense the schedule is" /></p>
-
-The big number is density: how tight the schedule is that night, from 0 to 100.
-Red is harder, blue is easier.
+> **The big number is density:** how tight the schedule is that night, from 0 to 100.
+> Red is harder, blue is easier.
 
 ## Team
 
-The whole season, one bar per game.
+The whole season, one bar per game. Then the next two weeks, day by day, with
+the hard spots and the route.
 
-<p><img src="images/season.png" width="880" alt="Denver's season as bars, with the hardest seven games marked at the end of March" /></p>
+<p align="center">
+<a href="images/readme/season.png"><img src="images/readme/season.png" width="99%" alt="Denver's season as bars, one per game, with the hardest seven games marked at the end of the season" /></a>
+</p>
 
-Or the next two weeks, day by day, with the hard spots and the route.
-
-<p><img src="images/next-stretch.PNG" width="880" alt="Denver's next 14 days, the pinch points and a map of the route" /></p>
+<p align="center">
+<a href="images/readme/days.png"><img src="images/readme/days.png" width="49%" alt="Denver's next 14 days, each game coloured by density" /></a>
+<a href="images/readme/route.png"><img src="images/readme/route.png" width="49%" alt="A map of Denver's route from 2 to 15 January, with the distance of each trip" /></a>
+</p>
 
 ## Game
 
-Who has the tougher night?
+Who has the tougher night, who is likely to win, and how the model got there,
+step by step. Then change a player's minutes and see what happens.
 
-<p><img src="images/game.png" width="720" alt="Golden State and Denver side by side: travel, rest, sleep, games in seven days and strength" /></p>
+<p align="center">
+<a href="images/readme/compare.png"><img src="images/readme/compare.png" width="49%" alt="Denver and New York side by side: travel, rest, games in seven days and strength" /></a>
+<a href="images/readme/win.png"><img src="images/readme/win.png" width="49%" alt="Win chance: Denver 56 percent, with arrows for what helps each team" /></a>
+</p>
 
-Who is likely to win, and what are the biggest factors?
-
-<p><img src="images/win-chance.PNG" width="720" alt="Win chance: Denver 57 percent, with arrows for what helps each team" /></p>
-
-How did the model get there? Step by step, in plain words.
-
-<p><img src="images/step-by-step.PNG" width="720" alt="Step by step: a line from two equal teams to Denver's 57 percent, with a short explanation of the game under it" /></p>
-
-What if a player plays less, or not at all?
-
-<p><img src="images/what-if.PNG" width="720" alt="What if: without Nikola Jokić Denver go from 57 to 36 percent, likely 18 to 23 points less" /></p>
+<p align="center">
+<a href="images/readme/steps.png"><img src="images/readme/steps.png" width="49%" alt="Step by step: a line from two equal teams to Denver's 56 percent" /></a>
+<a href="images/readme/whatif.png"><img src="images/readme/whatif.png" width="49%" alt="What if: without Nikola Jokić Denver go from 56 to 35 percent" /></a>
+</p>
 
 ## Players
 
-Who is out, who is just back, who is playing more than usual, and each player's
-injury history.
+Who is playing more than usual, who is out, who is just back, and every time a
+player was out injured.
 
-<p><img src="images/players.PNG" width="880" alt="Denver's players and Nikola Jokić's minutes game by game: 135 in the last seven days against 99 in a usual week" /></p>
-
-Every time a player was out injured, and where.
-
-<p><img src="images/injuries.PNG" width="720" alt="Stephen Curry's injury history: 20 times out and 87 games missed in five seasons, as a timeline and on a map of the body" /></p>
+<p align="center">
+<a href="images/readme/minutes.png"><img src="images/readme/minutes.png" width="49%" alt="Jamal Murray's minutes game by game: 148 in the last seven days against 93 in a usual week" /></a>
+<a href="images/readme/hurt.png"><img src="images/readme/hurt.png" width="49%" alt="A player's injury history: five seasons as a timeline and on a map of the body" /></a>
+</p>
 
 ## League
 
-Every team's season in one strip.
+Every team's season in one strip. Who gets the lucky nights: a team is tired if
+it played the day before. And the players with the most minutes in the last
+seven days.
 
-<p><img src="images/league.png" width="880" alt="Teams ranked by density, with a coloured strip for each season" /></p>
+<p align="center">
+<a href="images/readme/strips.png"><img src="images/readme/strips.png" width="99%" alt="Teams ranked by density, with a coloured strip for each season" /></a>
+</p>
 
-Who gets the lucky nights? A team is tired if it played the day before.
-
-<p><img src="images/schedule-luck.png" width="880" alt="Nights as the only tired team and as the only fresh team, for each team" /></p>
-
-The players with the most minutes in the last seven days.
-
-<p><img src="images/player-loads.png" width="880" alt="Players ranked by minutes in the last seven days, with a bar for each night" /></p>
+<p align="center">
+<a href="images/readme/luck.png"><img src="images/readme/luck.png" width="49%" alt="Nights as the only tired team and as the only fresh team, for each team" /></a>
+<a href="images/readme/loads.png"><img src="images/readme/loads.png" width="49%" alt="Players ranked by minutes in the last seven days, with a bar for each night" /></a>
+</p>
 
 ## On a phone
 
-<p><img src="images/phone.PNG" width="880" alt="Four phone screens: team, game, next stretch and player loads" /></p>
+<p align="center">
+<a href="images/readme/phone.png"><img src="images/readme/phone.png" width="99%" alt="Three phone screens: the next seven games, a game and the league" /></a>
+</p>
 
 ## Run it
 
